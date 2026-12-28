@@ -43,12 +43,7 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
   color: #fff5f5;
   font-family: Quicksand, Lato, sans-serif;
 }
-.negroblip-light, .negroblip-light .negroblip-root, dialog.negroblip-light {
-  background-color: #fff7f7;
-  color: #1a0707;
-}
 .sidebar { background-color: #120606; }
-.negroblip-light .sidebar { background-color: #ffe8e8; }
 .brand {
   font-family: Quicksand, Lato, sans-serif;
   font-size: 16px;
@@ -56,9 +51,7 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
   letter-spacing: 1px;
 }
 .eyebrow { color: #ff3b3b; font-size: 10px; font-weight: 700; letter-spacing: 1px; }
-.negroblip-light .eyebrow { color: #c41212; }
 .muted { color: #c9a0a0; }
-.negroblip-light .muted { color: #7a4545; }
 .hero {
   padding: 2px 10px 10px 10px;
 }
@@ -66,10 +59,6 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
 .status-on { color: #ff3b3b; font-size: 18px; font-weight: 700; }
 .status-bad { color: #ff8a8a; font-size: 18px; font-weight: 700; }
 .status-wait { color: #ffb0b0; font-size: 18px; font-weight: 700; }
-.negroblip-light .status-off { color: #4a2020; }
-.negroblip-light .status-on { color: #c41212; }
-.negroblip-light .status-bad { color: #9d1010; }
-.negroblip-light .status-wait { color: #a32020; }
 .connect {
   background-image: linear-gradient(90deg, #b00000, #ff2a2a);
   color: #ffffff;
@@ -87,9 +76,6 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
   padding: 7px 16px;
   font-weight: 700;
 }
-.negroblip-light .connect-stop {
-  background-image: linear-gradient(90deg, #7a3030, #9a4040);
-}
 .side-btn {
   background-color: #2a0c0c;
   color: #fff5f5;
@@ -98,32 +84,24 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
   padding: 5px 8px;
 }
 .side-btn:hover { background-color: #441414; }
-.negroblip-light .side-btn { background-color: #ffffff; color: #1a0707; }
-.negroblip-light .side-btn:hover { background-color: #ffd6d6; }
 .chip {
   background-color: #2a0c0c;
   color: #ffd6d6;
   border-radius: 999px;
   padding: 2px 8px;
 }
-.negroblip-light .chip { background-color: #ffffff; color: #5a2020; }
 .profile-row { padding: 5px 8px; border-radius: 10px; }
 .profile-row:selected { background-color: #4a1212; }
-.negroblip-light .profile-row:selected { background-color: #ffd0d0; }
 .accent-line { background-image: linear-gradient(90deg, #ff1a1a, #ffffff); border-radius: 2px; }
 .stat-card {
   background-color: #140808;
   border-radius: 12px;
   padding: 8px 10px;
 }
-.negroblip-light .stat-card { background-color: #ffffff; }
 .stat-value { font-size: 13px; font-weight: 700; }
 .stat-key { color: #c9a0a0; font-size: 12px; }
-.negroblip-light .stat-key { color: #7a4545; }
 .down { color: #ff4d4d; font-weight: 700; }
 .up { color: #ffffff; font-weight: 700; }
-.negroblip-light .down { color: #c41212; }
-.negroblip-light .up { color: #1a0707; }
 list, listbox, scrolledwindow { background-color: transparent; }
 .server-btn {
   background-color: #2a0c0c;
@@ -134,40 +112,25 @@ list, listbox, scrolledwindow { background-color: transparent; }
   font-weight: 700;
 }
 .server-btn:hover { background-color: #441414; }
-.negroblip-light .server-btn { background-color: #ffffff; color: #1a0707; }
 .negroblip-live, .negroblip-live .negroblip-root, dialog.negroblip-live {
   background-color: #050805;
   color: #f4fff6;
 }
-.negroblip-live.negroblip-light, .negroblip-live.negroblip-light .negroblip-root, dialog.negroblip-live.negroblip-light {
-  background-color: #f4fff6;
-  color: #07140b;
-}
 .negroblip-live .eyebrow { color: #3dff6a; }
-.negroblip-live.negroblip-light .eyebrow { color: #0d8a32; }
 .negroblip-live .muted { color: #9dccab; }
-.negroblip-live.negroblip-light .muted { color: #3d6b4a; }
 .negroblip-live .status-off, .negroblip-live .status-on { color: #3dff6a; }
-.negroblip-live.negroblip-light .status-off, .negroblip-live.negroblip-light .status-on { color: #0d8a32; }
 .negroblip-live .connect { background-image: linear-gradient(90deg, #0d6a28, #1ab048); }
 .negroblip-live .connect:hover { background-image: linear-gradient(90deg, #128034, #22c858); }
 .negroblip-live .connect-stop { background-image: linear-gradient(90deg, #0d3a18, #1a8a38); }
 .negroblip-live .side-btn, .negroblip-live .server-btn, .negroblip-live .chip { background-color: #0c2412; color: #eaffef; }
 .negroblip-live .side-btn:hover, .negroblip-live .server-btn:hover { background-color: #164a24; }
 .negroblip-live .chip { color: #c8ffd4; }
-.negroblip-live.negroblip-light .side-btn, .negroblip-live.negroblip-light .server-btn, .negroblip-live.negroblip-light .chip {
-  background-color: #ffffff; color: #0d3a18;
-}
 .negroblip-live .profile-row:selected { background-color: #124a22; }
-.negroblip-live.negroblip-light .profile-row:selected { background-color: #c9f5d4; }
 .negroblip-live .accent-line { background-image: linear-gradient(90deg, #1aff4a, #ffffff); }
 .negroblip-live .stat-card { background-color: #08140c; }
-.negroblip-live.negroblip-light .stat-card { background-color: #ffffff; }
 .negroblip-live .stat-key { color: #9dccab; }
 .negroblip-live .down { color: #3dff6a; }
 .negroblip-live .up { color: #ffffff; }
-.negroblip-live.negroblip-light .down { color: #0d8a32; }
-.negroblip-live.negroblip-light .up { color: #07140b; }
 .icon-btn {
   background-color: #2a0c0c;
   background-image: none;
@@ -180,10 +143,8 @@ list, listbox, scrolledwindow { background-color: transparent; }
   font-weight: 700;
 }
 .icon-btn:hover { background-color: #441414; }
-.negroblip-light .icon-btn { background-color: #ffffff; color: #1a0707; }
 .negroblip-live .icon-btn { background-color: #0c2412; color: #eaffef; }
 .negroblip-live .icon-btn:hover { background-color: #164a24; }
-.negroblip-live.negroblip-light .icon-btn { background-color: #ffffff; color: #0d3a18; }
 .location-pill {
   background-color: #140808;
   background-image: none;
@@ -194,12 +155,8 @@ list, listbox, scrolledwindow { background-color: transparent; }
   color: #fff5f5;
 }
 .location-pill:hover { background-color: #220c0c; border-color: rgba(255, 60, 60, 0.4); }
-.negroblip-light .location-pill { background-color: #ffffff; color: #1a0707; }
-.negroblip-light .location-pill:hover { background-color: #fff0f0; }
 .negroblip-live .location-pill { background-color: #08140c; border-color: rgba(60, 255, 110, 0.2); color: #eaffef; }
 .negroblip-live .location-pill:hover { background-color: #0c2412; border-color: rgba(60, 255, 110, 0.45); }
-.negroblip-live.negroblip-light .location-pill { background-color: #ffffff; color: #0d3a18; }
-.negroblip-live.negroblip-light .location-pill:hover { background-color: #eefbf1; }
 .history-combo button, .history-spin {
   background-color: #2a0c0c;
   background-image: none;
@@ -209,14 +166,8 @@ list, listbox, scrolledwindow { background-color: transparent; }
   box-shadow: none;
 }
 .history-combo arrow, .history-spin button { color: #ffd6d6; background-image: none; background-color: transparent; border: none; box-shadow: none; }
-.negroblip-light .history-combo button, .negroblip-light .history-spin { background-color: #ffffff; color: #5a2020; }
-.negroblip-light .history-combo arrow, .negroblip-light .history-spin button { color: #5a2020; }
 .negroblip-live .history-combo button, .negroblip-live .history-spin { background-color: #0c2412; color: #c8ffd4; }
 .negroblip-live .history-combo arrow, .negroblip-live .history-spin button { color: #c8ffd4; }
-.negroblip-live.negroblip-light .history-combo button, .negroblip-live.negroblip-light .history-spin { background-color: #ffffff; color: #0d3a18; }
-.negroblip-live.negroblip-light .history-combo arrow, .negroblip-live.negroblip-light .history-spin button { color: #0d3a18; }
-.negroblip-live.negroblip-light .range-btn { background-color: #ffffff; color: #0d3a18; }
-.negroblip-live.negroblip-light .range-btn:checked { color: #ffffff; }
 .asn-chip {
   background-color: #2a0c0c;
   color: #ffd6d6;
@@ -224,9 +175,7 @@ list, listbox, scrolledwindow { background-color: transparent; }
   padding: 2px 8px;
   font-size: 11px;
 }
-.negroblip-light .asn-chip { background-color: #ffffff; color: #5a2020; }
 .negroblip-live .asn-chip { background-color: #0c2412; color: #c8ffd4; }
-.negroblip-live.negroblip-light .asn-chip { background-color: #ffffff; color: #0d3a18; }
 .location-name { font-size: 13px; font-weight: 700; }
 .location-sub { font-size: 11px; }
 .range-btn {
@@ -239,8 +188,6 @@ list, listbox, scrolledwindow { background-color: transparent; }
   box-shadow: none;
 }
 .range-btn:checked { background-image: linear-gradient(90deg, #b00000, #ff2a2a); color: #ffffff; }
-.negroblip-light .range-btn { background-color: #ffffff; color: #5a2020; }
-.negroblip-light .range-btn:checked { color: #ffffff; }
 .negroblip-live .range-btn { background-color: #0c2412; color: #c8ffd4; }
 .negroblip-live .range-btn:checked { background-image: linear-gradient(90deg, #0d6a28, #1ab048); color: #ffffff; }
 .history-card { margin-bottom: 6px; }
@@ -259,89 +206,54 @@ headerbar.settings-header button.titlebutton {
   background-image: none; background-color: transparent; border: none; box-shadow: none; color: #ffd6d6;
 }
 headerbar.settings-header button.titlebutton:hover { background-color: rgba(255, 60, 60, 0.3); }
-.negroblip-light headerbar.settings-header { background-image: linear-gradient(90deg, #ffe0e0, #ffffff); color: #1a0707; }
-.negroblip-light headerbar.settings-header button.titlebutton { color: #5a2020; }
 .negroblip-live headerbar.settings-header { background-image: linear-gradient(90deg, #0c2c14, #040c06); color: #eaffef; border-bottom-color: #1aff4a; }
 .negroblip-live headerbar.settings-header button.titlebutton { color: #c8ffd4; }
-.negroblip-live.negroblip-light headerbar.settings-header { background-image: linear-gradient(90deg, #dcf7e3, #ffffff); color: #07140b; }
-.negroblip-live.negroblip-light headerbar.settings-header button.titlebutton { color: #0d3a18; }
 .settings-nav { background-color: #100505; padding: 10px 8px; border-right: 1px solid rgba(255, 60, 60, 0.15); }
-.negroblip-light .settings-nav { background-color: #ffecec; }
 .negroblip-live .settings-nav { background-color: #07110a; border-right-color: rgba(60, 255, 110, 0.15); }
-.negroblip-live.negroblip-light .settings-nav { background-color: #e6f8ea; }
 .nav-btn {
   background-color: transparent; background-image: none; color: #e8c8c8; border: none; box-shadow: none;
   border-radius: 10px; padding: 8px 10px; font-weight: 600;
 }
 .nav-btn:hover { background-color: rgba(255, 60, 60, 0.12); }
 .nav-btn:checked { background-image: linear-gradient(90deg, #b00000, #ff2a2a); color: #ffffff; }
-.negroblip-light .nav-btn { color: #5a2020; }
-.negroblip-light .nav-btn:checked { color: #ffffff; }
 .negroblip-live .nav-btn { color: #c8ffd4; }
 .negroblip-live .nav-btn:hover { background-color: rgba(60, 255, 110, 0.12); }
 .negroblip-live .nav-btn:checked { background-image: linear-gradient(90deg, #0d6a28, #1ab048); color: #ffffff; }
-.negroblip-live.negroblip-light .nav-btn { color: #0d3a18; }
-.negroblip-live.negroblip-light .nav-btn:checked { color: #ffffff; }
 .page-title { font-size: 20px; font-weight: 700; }
 .form-group { background-color: #140808; border: 1px solid rgba(255, 60, 60, 0.14); border-radius: 12px; padding: 4px 12px; }
-.negroblip-light .form-group { background-color: #ffffff; }
 .negroblip-live .form-group { background-color: #08140c; border-color: rgba(60, 255, 110, 0.15); }
-.negroblip-live.negroblip-light .form-group { background-color: #ffffff; }
 .form-row { padding: 9px 0; }
 .form-row:disabled label { opacity: 0.45; }
 .form-sep { background-color: rgba(255, 255, 255, 0.07); min-height: 1px; }
-.negroblip-light .form-sep { background-color: rgba(0, 0, 0, 0.08); }
 .group-title { font-size: 11px; font-weight: 700; letter-spacing: 1px; color: #ff5a5a; margin-top: 6px; }
-.negroblip-light .group-title { color: #c41212; }
 .negroblip-live .group-title { color: #3dff6a; }
-.negroblip-live.negroblip-light .group-title { color: #0d8a32; }
 .settings-footer { padding: 10px 16px; border-top: 1px solid rgba(255, 60, 60, 0.15); background-color: #0c0404; }
-.negroblip-light .settings-footer { background-color: #ffecec; }
 .negroblip-live .settings-footer { background-color: #050c07; border-top-color: rgba(60, 255, 110, 0.15); }
-.negroblip-live.negroblip-light .settings-footer { background-color: #e6f8ea; }
 .themed-chooser, .themed-chooser treeview, .themed-chooser list, .themed-chooser placessidebar, .themed-chooser .view {
   background-color: #100505; color: #fff5f5;
 }
 .themed-chooser row:selected, .themed-chooser treeview:selected { background-color: #8a1414; color: #ffffff; }
 .themed-chooser entry, .themed-chooser button { background-image: none; background-color: #2a0c0c; color: #ffd6d6; border-color: rgba(255, 60, 60, 0.25); box-shadow: none; }
-.negroblip-light .themed-chooser, .negroblip-light .themed-chooser treeview, .negroblip-light .themed-chooser list,
-.negroblip-light .themed-chooser placessidebar, .negroblip-light .themed-chooser .view { background-color: #ffffff; color: #1a0707; }
-.negroblip-light .themed-chooser row:selected, .negroblip-light .themed-chooser treeview:selected { background-color: #ffd0d0; color: #1a0707; }
-.negroblip-light .themed-chooser entry, .negroblip-light .themed-chooser button { background-color: #fff0f0; color: #1a0707; }
 .negroblip-live .themed-chooser, .negroblip-live .themed-chooser treeview, .negroblip-live .themed-chooser list,
 .negroblip-live .themed-chooser placessidebar, .negroblip-live .themed-chooser .view { background-color: #07110a; color: #eaffef; }
 .negroblip-live .themed-chooser row:selected, .negroblip-live .themed-chooser treeview:selected { background-color: #146a2c; color: #ffffff; }
 .negroblip-live .themed-chooser entry, .negroblip-live .themed-chooser button { background-color: #0c2412; color: #c8ffd4; border-color: rgba(60, 255, 110, 0.25); }
-.negroblip-live.negroblip-light .themed-chooser, .negroblip-live.negroblip-light .themed-chooser treeview, .negroblip-live.negroblip-light .themed-chooser list,
-.negroblip-live.negroblip-light .themed-chooser placessidebar, .negroblip-live.negroblip-light .themed-chooser .view { background-color: #ffffff; color: #07140b; }
-.negroblip-live.negroblip-light .themed-chooser row:selected, .negroblip-live.negroblip-light .themed-chooser treeview:selected { background-color: #c9f5d4; color: #07140b; }
-.negroblip-live.negroblip-light .themed-chooser entry, .negroblip-live.negroblip-light .themed-chooser button { background-color: #eefbf1; color: #07140b; }
 dialog.negroblip-dialog decoration { border-radius: 10px 10px 0 0; }
 .net-banner {
   background-color: #2a2208; border: 1px solid rgba(255, 200, 60, 0.45); border-radius: 10px; padding: 8px 10px;
 }
 .net-banner label { color: #ffe7a0; }
 .net-banner .net-title { font-weight: 700; color: #ffd24a; }
-.negroblip-light .net-banner { background-color: #fff3cc; border-color: rgba(170, 120, 0, 0.5); }
-.negroblip-light .net-banner label { color: #4a3600; }
-.negroblip-light .net-banner .net-title { color: #7a5600; }
 .negroblip-live .chip.chip-bad, .chip.chip-bad { color: #ffcf5a; }
-.negroblip-live.negroblip-light .chip.chip-bad, .negroblip-light .chip.chip-bad { color: #8a5a00; }
 .form-switch { background: none; border: none; box-shadow: none; padding: 0; min-width: 0; min-height: 0; }
 list.server-list row { background-color: transparent; border-radius: 10px; margin-bottom: 4px; color: inherit; }
 list.server-list row:hover { background-color: rgba(255, 60, 60, 0.1); }
 list.server-list row:selected { background-color: #4a1212; color: #ffffff; }
-.negroblip-light list.server-list row:selected { background-color: #ffd0d0; color: #1a0707; }
 .negroblip-live list.server-list row:selected { background-color: #124a22; color: #ffffff; }
-.negroblip-live.negroblip-light list.server-list row:selected { background-color: #c9f5d4; color: #07140b; }
 checkbutton.form-check check { background-image: none; background-color: #2a0c0c; border: 1px solid rgba(255, 60, 60, 0.4); border-radius: 4px; color: #ffffff; box-shadow: none; }
 checkbutton.form-check check:checked { background-color: #e01e1e; }
-.negroblip-light checkbutton.form-check check { background-color: #ffffff; }
-.negroblip-light checkbutton.form-check check:checked { background-color: #d01818; }
 .negroblip-live checkbutton.form-check check { background-color: #0c2412; border-color: rgba(60, 255, 110, 0.4); }
 .negroblip-live checkbutton.form-check check:checked { background-color: #1ab048; }
-.negroblip-live.negroblip-light checkbutton.form-check check { background-color: #ffffff; }
-.negroblip-live.negroblip-light checkbutton.form-check check:checked { background-color: #129040; }
 .alias-chip {
   background-color: rgba(255, 40, 40, 0.14);
   border: 1px solid rgba(255, 60, 60, 0.35);
@@ -351,9 +263,7 @@ checkbutton.form-check check:checked { background-color: #e01e1e; }
   font-size: 12px;
   font-weight: 700;
 }
-.negroblip-light .alias-chip { color: #7a1010; background-color: #ffe4e4; }
 .negroblip-live .alias-chip { color: #d8ffe0; background-color: rgba(40, 255, 100, 0.12); border-color: rgba(60, 255, 110, 0.35); }
-.negroblip-live.negroblip-light .alias-chip { color: #0d5a22; background-color: #dcf7e3; }
 .row-btn {
   background-color: transparent;
   background-image: none;
@@ -366,10 +276,8 @@ checkbutton.form-check check:checked { background-color: #e01e1e; }
   box-shadow: none;
 }
 .row-btn:hover { background-color: rgba(255, 60, 60, 0.25); }
-.negroblip-light .row-btn { color: #5a2020; }
 .negroblip-live .row-btn { color: #c8ffd4; }
 .negroblip-live .row-btn:hover { background-color: rgba(60, 255, 110, 0.2); }
-.negroblip-live.negroblip-light .row-btn { color: #0d3a18; }
 .editor-entry {
   background-color: #140808;
   background-image: none;
@@ -389,56 +297,18 @@ checkbutton.form-check check:checked { background-color: #e01e1e; }
 }
 .editor-frame { border: 1px solid rgba(255, 60, 60, 0.25); border-radius: 8px; }
 .editor-view text selection, .editor-entry selection { background-color: #8a1414; color: #ffffff; }
-.negroblip-light .editor-entry, .negroblip-light .editor-view, .negroblip-light .editor-view text { background-color: #ffffff; color: #1a0707; caret-color: #c41212; }
 .negroblip-live .editor-entry, .negroblip-live .editor-view, .negroblip-live .editor-view text { background-color: #08140c; color: #eaffef; caret-color: #3dff6a; border-color: rgba(60, 255, 110, 0.25); }
 .negroblip-live .editor-frame { border-color: rgba(60, 255, 110, 0.25); }
 .negroblip-live .editor-view text selection, .negroblip-live .editor-entry selection { background-color: #146a2c; color: #ffffff; }
-.negroblip-live.negroblip-light .editor-entry, .negroblip-live.negroblip-light .editor-view, .negroblip-live.negroblip-light .editor-view text { background-color: #ffffff; color: #07140b; caret-color: #0d8a32; }
 .connect:disabled, .side-btn:disabled { opacity: 0.45; }
 .editor-error { color: #ff8a8a; }
-.negroblip-light .editor-error { color: #b00000; }
 .editor-ok { color: #6ee08a; }
-.negroblip-light .editor-ok { color: #0d7a2c; }
 .history-chips flowboxchild { padding: 0; background: none; }
 """
 
 
-def apply_theme(theme):
-    settings = Gtk.Settings.get_default()
-    dark = theme == "dark" or (theme == "system" and _system_prefers_dark())
-    settings.set_property("gtk-application-prefer-dark-theme", dark)
-    return dark
-
-
-def _system_prefers_dark():
-    import subprocess
-    try:
-        scheme = subprocess.check_output(
-            ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
-            text=True, stderr=subprocess.DEVNULL, timeout=2,
-        ).strip().strip("'")
-        if scheme == "prefer-dark":
-            return True
-        if scheme == "prefer-light":
-            return False
-    except Exception:
-        pass
-    try:
-        value = subprocess.check_output(
-            ["xfconf-query", "-c", "xsettings", "-p", "/Net/ThemeName"],
-            text=True, stderr=subprocess.DEVNULL, timeout=2,
-        ).strip().lower()
-        return "dark" in value or value.endswith("-alt")
-    except Exception:
-        pass
-    try:
-        value = subprocess.check_output(
-            ["gsettings", "get", "org.gnome.desktop.interface", "gtk-theme"],
-            text=True, stderr=subprocess.DEVNULL, timeout=2,
-        ).strip().lower()
-        return "dark" in value
-    except Exception:
-        return True
+def apply_theme():
+    Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
 
 
 def set_autostart(enabled):
@@ -765,7 +635,7 @@ class NegroblipApp:
     def __init__(self, background=False):
         self.settings = store.load_settings()
         self.split = store.load_split()
-        self.dark = apply_theme(self.settings.get("theme", "system"))
+        apply_theme()
         self.profiles = []
         self.selected = None
         self.busy = False
@@ -1335,8 +1205,6 @@ class NegroblipApp:
         dialog = self._new_dialog("NegroBlip permission", self.window)
         dialog.set_default_size(400, -1)
         dialog.get_style_context().add_class("negroblip-dialog")
-        if not self.dark:
-            dialog.get_style_context().add_class("negroblip-light")
         self._dialog_actions(dialog, "Not now", "Allow access")
         box = dialog.get_content_area()
         box.set_border_width(16)
@@ -1398,9 +1266,6 @@ class NegroblipApp:
         self.root.set_border_width(12)
         self.window.add(self.root)
         self.window.get_style_context().add_class("negroblip")
-        if not self.dark:
-            self.window.get_style_context().add_class("negroblip-light")
-            self.root.get_style_context().add_class("negroblip-light")
 
         brand_row = Gtk.Box(spacing=8)
         self.mark = Gtk.Image.new_from_file(str(ICON_DIR / "negroblip-48.png"))
@@ -1593,19 +1458,14 @@ class NegroblipApp:
         width = widget.get_allocated_width()
         height = widget.get_allocated_height()
         live = getattr(self, "_live", False)
-        if self.dark:
-            start, end = ((0x0c, 0x2c, 0x14), (0x04, 0x0c, 0x06)) if live else ((0x2a, 0x08, 0x08), (0x0c, 0x04, 0x04))
-            stop = 0.62
-        else:
-            start, end = (0xff, 0xff, 0xff), ((0xe5, 0xff, 0xe9) if live else (0xff, 0xea, 0xea))
-            stop = 1.0
+        start, end = ((0x0c, 0x2c, 0x14), (0x04, 0x0c, 0x06)) if live else ((0x2a, 0x08, 0x08), (0x0c, 0x04, 0x04))
         angle = math.radians(160)
         dx, dy = math.sin(angle), -math.cos(angle)
         half = (abs(width * dx) + abs(height * dy)) / 2
         cx, cy = width / 2, height / 2
         gradient = cairo.LinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half)
         gradient.add_color_stop_rgb(0, *(c / 255 for c in start))
-        gradient.add_color_stop_rgb(stop, *(c / 255 for c in end))
+        gradient.add_color_stop_rgb(0.62, *(c / 255 for c in end))
         r = 14
         cr.new_sub_path()
         cr.arc(width - r, r, r, -math.pi / 2, 0)
@@ -1836,8 +1696,6 @@ class NegroblipApp:
         dialog = self._new_dialog("IP history", self.window)
         dialog.set_default_size(WINDOW_WIDTH, 540)
         dialog.get_style_context().add_class("negroblip-dialog")
-        if not self.dark:
-            dialog.get_style_context().add_class("negroblip-light")
         if getattr(self, "_live", False):
             dialog.get_style_context().add_class("negroblip-live")
         box = dialog.get_content_area()
@@ -2028,10 +1886,7 @@ class NegroblipApp:
         return "—" if value is None else f"{value:.0f} ms"
 
     def _ping_color(self, value):
-        if self.dark:
-            low, mid, high = (255, 255, 255), (255, 214, 64), (255, 72, 72)
-        else:
-            low, mid, high = (20, 30, 22), (196, 140, 0), (210, 20, 20)
+        low, mid, high = (255, 255, 255), (255, 214, 64), (255, 72, 72)
         if value is None:
             return "#%02x%02x%02x" % high
         start, middle, end = 40.0, 120.0, 250.0
@@ -2182,8 +2037,6 @@ class NegroblipApp:
         live = getattr(self, "_live", False)
         style = dialog.get_style_context()
         style.add_class("negroblip-dialog")
-        if not self.dark:
-            style.add_class("negroblip-light")
         if live:
             style.add_class("negroblip-live")
         dialog.set_icon_list(self.window.get_icon_list())
@@ -2237,8 +2090,6 @@ class NegroblipApp:
         dialog.set_icon_list(self.window.get_icon_list())
         style = dialog.get_style_context()
         style.add_class("negroblip-dialog")
-        if not self.dark:
-            style.add_class("negroblip-light")
         if getattr(self, "_live", False):
             style.add_class("negroblip-live")
         box = dialog.get_content_area()
@@ -2487,8 +2338,6 @@ class NegroblipApp:
             self.show_window()
         dialog = self._new_dialog("Negroblip", self.window)
         dialog.get_style_context().add_class("negroblip-dialog")
-        if not self.dark:
-            dialog.get_style_context().add_class("negroblip-light")
         if getattr(self, "_live", False):
             dialog.get_style_context().add_class("negroblip-live")
         self._dialog_actions(dialog, "Cancel", action_label)
@@ -2646,8 +2495,6 @@ class NegroblipApp:
     def _offer_helper_update(self):
         dialog = self._new_dialog("Update NegroBlip helper", self.window)
         dialog.get_style_context().add_class("negroblip-dialog")
-        if not self.dark:
-            dialog.get_style_context().add_class("negroblip-light")
         self._dialog_actions(dialog, "Later", "Update")
         box = dialog.get_content_area()
         box.set_border_width(14)
@@ -2765,14 +2612,9 @@ class NegroblipApp:
         width = widget.get_allocated_width()
         height = widget.get_allocated_height()
         if getattr(self, "_live", False):
-            if self.dark:
-                cr.set_source_rgb(0.03, 0.08, 0.04)
-            else:
-                cr.set_source_rgb(0.94, 0.99, 0.95)
-        elif self.dark:
-            cr.set_source_rgb(0.08, 0.03, 0.03)
+            cr.set_source_rgb(0.03, 0.08, 0.04)
         else:
-            cr.set_source_rgb(0.96, 0.94, 0.99)
+            cr.set_source_rgb(0.08, 0.03, 0.03)
         cr.rectangle(0, 0, width, height)
         cr.fill()
         samples = list(self.rates)
@@ -3026,17 +2868,6 @@ class NegroblipApp:
             gdk_window.set_icon_list(pixbufs)
             set_window_class(self.window, DOCK_CLASS_LIVE if live else DOCK_CLASS)
 
-    def _restyle(self):
-        for widget in (self.window, self.root):
-            style = widget.get_style_context()
-            if self.dark:
-                style.remove_class("negroblip-light")
-            else:
-                style.add_class("negroblip-light")
-        self._live_applied = False
-        self._set_live(getattr(self, "_live", False))
-        self.gate.queue_draw()
-
     def _form_group(self, page, title=None):
         if title:
             label = Gtk.Label(label=title.upper(), xalign=0)
@@ -3075,10 +2906,7 @@ class NegroblipApp:
     def _form_switch(self, group, title, active, hint=""):
         live = getattr(self, "_live", False)
         accent = (0.1, 0.69, 0.28) if live else (0.88, 0.12, 0.12)
-        if self.dark:
-            off = (0.12, 0.25, 0.15) if live else (0.28, 0.12, 0.12)
-        else:
-            off = (0.7, 0.82, 0.73) if live else (0.82, 0.7, 0.7)
+        off = (0.12, 0.25, 0.15) if live else (0.28, 0.12, 0.12)
         switch = FormSwitch(active, accent, off)
         return self._form_row(group, title, switch, hint)
 
@@ -3126,8 +2954,6 @@ class NegroblipApp:
         dialog.set_icon_list(self.window.get_icon_list())
         style = dialog.get_style_context()
         style.add_class("negroblip-dialog")
-        if not self.dark:
-            style.add_class("negroblip-light")
         live = getattr(self, "_live", False)
         if live:
             style.add_class("negroblip-live")
@@ -3325,31 +3151,7 @@ class NegroblipApp:
         split.connect("notify::active", lambda sw, _p: app_frame.set_sensitive(sw.get_active()))
 
         # General
-        general = add_page("general", "General", "preferences-system-symbolic", "Appearance, startup, and notifications.")
-        group = self._form_group(general, "Appearance")
-        theme_box = Gtk.Box(spacing=4)
-        theme_state = {"value": self.settings.get("theme", "system")}
-        theme_buttons = {}
-
-        def pick_theme(value):
-            theme_state["value"] = value
-            for key, button in theme_buttons.items():
-                button.handler_block_by_func(on_theme)
-                button.set_active(key == value)
-                button.handler_unblock_by_func(on_theme)
-
-        def on_theme(button):
-            pick_theme(button.value)
-
-        for value, label in (("system", "System"), ("dark", "Dark"), ("light", "Light")):
-            button = Gtk.ToggleButton(label=label)
-            button.value = value
-            button.get_style_context().add_class("range-btn")
-            button.connect("toggled", on_theme)
-            theme_buttons[value] = button
-            theme_box.pack_start(button, False, False, 0)
-        pick_theme(theme_state["value"] if theme_state["value"] in theme_buttons else "system")
-        self._form_row(group, "Theme", theme_box)
+        general = add_page("general", "General", "preferences-system-symbolic", "Startup, notifications, and Discord.")
         group = self._form_group(general, "Behavior")
         start = self._form_switch(group, "Start with desktop", self.settings.get("launch_at_startup"),
                                   "Launch NegroBlip when you log in.")
@@ -3401,7 +3203,6 @@ class NegroblipApp:
         if saved:
             old_kill = bool(self.settings.get("kill_switch"))
             old_split = (bool(self.settings.get("split_enabled")), sorted(self.split.get("bypass", [])))
-            self.settings["theme"] = theme_state["value"]
             self.settings["retries"] = retries.get_value_as_int()
             self.settings["kill_switch"] = kill.get_active()
             if warp_ready and warp_switch.get_active() != bool(self.settings.get("warp_routing", True)):
@@ -3447,8 +3248,6 @@ class NegroblipApp:
             if old_split != (self.settings["split_enabled"], sorted(self.split["bypass"])):
                 split_path = str(store.SPLIT) if self.settings["split_enabled"] else ""
                 self._sync_live("split tunnel", lambda: backend.refresh_split(split_path))
-            self.dark = apply_theme(self.settings["theme"])
-            self._restyle()
         self._settings_list = None
         self._settings_names = {}
         dialog.destroy()
@@ -3529,8 +3328,6 @@ class NegroblipApp:
         dialog.set_default_size(400, -1)
         dialog.set_resizable(False)
         dialog.get_style_context().add_class("negroblip-dialog")
-        if not self.dark:
-            dialog.get_style_context().add_class("negroblip-light")
         if live:
             dialog.get_style_context().add_class("negroblip-live")
         box = dialog.get_content_area()

@@ -20,7 +20,6 @@ AUTH = CONFIG / "auth.txt"
 LOG = CONFIG / "connection.log"
 
 DEFAULTS = {
-    "theme": "system",
     "kill_switch": True,
     "isolate_subnet": False,
     "warp_routing": True,
@@ -122,6 +121,7 @@ def load_settings():
     data["aliases"] = {k: v for k, v in data["aliases"].items() if isinstance(v, str)}
     data["last_connected"] = {k: v for k, v in data["last_connected"].items() if isinstance(v, (int, float))}
     data["retries"] = max(0, min(10, data["retries"]))
+    data.pop("theme", None)
     return data
 
 

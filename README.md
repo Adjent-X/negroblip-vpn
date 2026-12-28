@@ -40,6 +40,12 @@ A Linux desktop client for WireGuard and OpenVPN.
 - Startup system checks with suggested optimizations and a tested tunnel MTU
 - Offline detection, tray controls and Discord/Vesktop rich presence
 
+## Platforms
+
+NegroBlip VPN was built natively for the Linux desktop to make connecting to a VPN client a more familiar and fun experience. Linux is the only supported platform right now.
+
+**Windows and macOS builds are under development and coming soon.**
+
 ## Install
 
 Download the latest installer from [Releases](https://github.com/Adjent-X/negroblip-vpn/releases/latest) and run:
