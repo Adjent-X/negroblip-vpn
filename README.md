@@ -7,13 +7,13 @@ A Linux desktop client for WireGuard and OpenVPN.
 > [!WARNING]
 > **Stability warning:** NegroBlip VPN is an early release and may be unstable. It has only been tested on Debian 13 with XFCE, so other distributions and desktops may have bugs or installation problems. The app changes your network routes and firewall rules with root access. Use it at your own risk, and do not rely on it for security-critical work.
 
-<p align="center"><img src="media/preview.gif" alt="NegroBlip VPN connecting" width="360"></p>
+<p align="center"><img src="media/preview-v2.gif" alt="NegroBlip VPN connecting" width="360"></p>
 
 ## Screenshots
 
 <p align="center">
-  <img src="media/home.png" alt="Home screen" width="280">
-  <img src="media/connected.png" alt="Connected session" width="280">
+  <img src="media/home-v2.png" alt="Home screen" width="280">
+  <img src="media/connected-v2.png" alt="Connected session" width="280">
 </p>
 <p align="center">
   <img src="media/servers.png" alt="Server list" width="400">
