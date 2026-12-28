@@ -1489,19 +1489,36 @@ class NegroblipApp:
             glow = 0.42
         dimmed = getattr(self, "_dimmed", False)
         if dimmed:
-            cr.set_source_rgba(0.5, 0.5, 0.5, 0.2)
+            color, glow = (0.5, 0.5, 0.5), 0.2
         elif state == "connected":
-            cr.set_source_rgba(0.12, 0.92, 0.32, glow)
+            color = (0.12, 0.92, 0.32)
         else:
-            cr.set_source_rgba(1.0, 0.12, 0.12, glow)
-        cr.arc(cx, cy, min(width, height) * 0.46, 0, math.tau)
-        cr.fill()
-        size = int(min(width, height) * 0.78)
-        pixbuf = self._logo_pixbuf(max(48, size), live=state == "connected")
+            color = (1.0, 0.12, 0.12)
+        size = max(48, int(min(width, height) * 0.8))
+        pixbuf = self._logo_pixbuf(size, live=state == "connected")
+        x, y = round(cx - pixbuf.get_width() / 2), round(cy - pixbuf.get_height() / 2)
+
+        # A soft halo that follows the logo's rounded outline.
+        k = pixbuf.get_width() / 256
+        left, top, w, h, r = x + 9 * k, y + 7 * k, 238 * k, 240 * k, 50 * k
+        cr.new_sub_path()
+        cr.arc(left + w - r, top + r, r, -math.pi / 2, 0)
+        cr.arc(left + w - r, top + h - r, r, 0, math.pi / 2)
+        cr.arc(left + r, top + h - r, r, math.pi / 2, math.pi)
+        cr.arc(left + r, top + r, r, math.pi, 1.5 * math.pi)
+        cr.close_path()
+        spread = max(4, min(top, height - top - h))
+        steps = 10
+        cr.set_source_rgba(*color, glow * 0.16)
+        for i in range(steps, 0, -1):
+            cr.set_line_width(2 * spread * i / steps)
+            cr.stroke_preserve()
+        cr.new_path()
+
         if dimmed:
             pixbuf = pixbuf.copy()
             pixbuf.saturate_and_pixelate(pixbuf, 0.0, False)
-        Gdk.cairo_set_source_pixbuf(cr, pixbuf, cx - pixbuf.get_width() / 2, cy - pixbuf.get_height() / 2)
+        Gdk.cairo_set_source_pixbuf(cr, pixbuf, x, y)
         cr.paint()
         return False
 
