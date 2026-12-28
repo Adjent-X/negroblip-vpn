@@ -4,6 +4,32 @@
 
 A Linux desktop client for WireGuard and OpenVPN.
 
+> [!WARNING]
+> **Stability warning:** NegroBlip VPN is an early release and may be unstable. It has only been tested on Debian 13 with XFCE, so other distributions and desktops may have bugs or installation problems. The app changes your network routes and firewall rules with root access. Use it at your own risk, and do not rely on it for security-critical work.
+
+<p align="center"><img src="media/preview.gif" alt="NegroBlip VPN connecting" width="360"></p>
+
+## Screenshots
+
+<p align="center">
+  <img src="media/home.png" alt="Home screen" width="280">
+  <img src="media/connected.png" alt="Connected session" width="280">
+</p>
+<p align="center">
+  <img src="media/servers.png" alt="Server list" width="400">
+  <img src="media/connection-settings.png" alt="Connection settings" width="400">
+</p>
+<p align="center">
+  <img src="media/ip-history.png" alt="IP history" width="280">
+  <img src="media/system-check.png" alt="System check" width="300">
+</p>
+<p align="center">
+  <img src="media/config-editor.png" alt="Config editor" width="360">
+  <img src="media/startup.png" alt="Startup screen" width="360">
+</p>
+
+<p align="center"><sub>Screenshots use demo profiles and sample data.</sub></p>
+
 ## Features
 
 - WireGuard and OpenVPN profiles with custom aliases and a built-in config editor
@@ -61,4 +87,5 @@ This writes a single-file installer and its checksum to `dist/`.
 | `negroblip/` | Desktop application |
 | `helper/` | Privileged helpers run through pkexec |
 | `data/` | Icons and desktop entry |
+| `media/` | Screenshots and preview |
 | `~/.config/negroblip/` | Your profiles, settings and history |
