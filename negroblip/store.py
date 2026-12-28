@@ -295,6 +295,24 @@ def write_profile(path, text):
     _write(path, text)
 
 
+def delete_profile(settings, path):
+    """Remove a profile, its bundled key files and everything saved about it."""
+    path = Path(path)
+    if path.parent.resolve() != PROFILES.resolve() or path.suffix.lower() not in (".conf", ".ovpn"):
+        raise ValueError("That file is not one of your saved configs.")
+    path.unlink(missing_ok=True)
+    keys = PROFILES / ".keys" / path.stem
+    if path.suffix.lower() == ".ovpn" and keys.is_dir():
+        shutil.rmtree(keys, ignore_errors=True)
+    key = str(path)
+    for name in ("aliases", "prompts", "last_connected", "wan_check", "latency"):
+        if isinstance(settings.get(name), dict):
+            settings[name].pop(key, None)
+    if settings.get("last_profile") == key:
+        settings["last_profile"] = ""
+    save_settings(settings)
+
+
 def import_profile(source):
     ensure_dirs()
     src = Path(source)

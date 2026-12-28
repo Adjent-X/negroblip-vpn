@@ -325,6 +325,19 @@ def forget_server(path):
         _save(CACHE, cache)
 
 
+def drop_profile(path):
+    """Remove the cached location and IP history of a deleted config."""
+    key = str(path)
+    with _lock:
+        cache = _get_cache()
+        cache["servers"].pop(key, None)
+        cache["edited"].pop(key, None)
+        _save(CACHE, cache)
+        records = _get_history()
+        if records.pop(key, None) is not None:
+            _save(HISTORY, records)
+
+
 def location_text(info):
     if not info:
         return "--"

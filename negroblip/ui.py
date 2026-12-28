@@ -744,17 +744,18 @@ class NegroblipApp:
         self._links = links
         offline = self._net_state != "online"
         live = state in ("connected", "connecting", "blocked") or self.busy
-        stall = state == "connected" and self._stalled()
+        stall = self._watch_tunnel(state)
         show = offline or stall
         if offline:
             self.net_title.set_text(self._net_title)
             self.net_detail.set_text(messages.LINK_LOST if live else self._net_detail)
         elif stall:
-            self.net_title.set_text("Connection stalled")
+            self.net_title.set_text(messages.TUNNEL_STALL_TITLE)
             self.net_detail.set_text(messages.TUNNEL_STALL)
-        self.net_retry.set_visible(offline and not live)
-        self.net_retry.set_sensitive(not self._net_busy)
-        self.net_retry.set_label("Checking" if self._net_busy else "Recheck")
+        checking = getattr(self, "_tunnel_busy", False) if stall and not offline else self._net_busy
+        self.net_retry.set_visible((offline and not live) or (stall and not offline))
+        self.net_retry.set_sensitive(not checking)
+        self.net_retry.set_label("Checking" if checking else "Recheck")
         dim = offline and not live
         if show != self.net_banner.get_visible():
             self.net_banner.set_visible(show)
@@ -771,16 +772,80 @@ class NegroblipApp:
             self.status_label.set_text("Offline")
             self.detail_label.set_text("Waiting for your internet connection.")
 
-    def _stalled(self):
+    def _watch_tunnel(self, state):
+        """Keep checking that the internet is reachable through a connected full tunnel."""
         status = getattr(self, "_status", {}) or {}
-        latency = status.get("latency") or {}
-        stamp = latency.get("sampled_at")
-        if stamp and stamp != getattr(self, "_stall_stamp", None):
-            self._stall_stamp = stamp
-            dead = latency.get("gateway") is None and latency.get("wan") is None
-            seen = latency.get("gateway_count") or latency.get("wan_count")
-            self._stall_count = getattr(self, "_stall_count", 0) + 1 if dead and seen else 0
-        return getattr(self, "_stall_count", 0) >= 4
+        iface = status.get("iface") or ""
+        session = None
+        if state == "connected" and iface and status.get("wan_target") and not self.busy:
+            session = (iface, status.get("connected_at"))
+        if session != getattr(self, "_tunnel_session", None):
+            self._tunnel_session = session
+            self._tunnel_misses = 0
+            self._tunnel_poor = False
+            self._tunnel_warned = False
+            self._tunnel_next = time.time() + 2
+        if session is None:
+            return False
+        if self._net_state != "online":
+            self._tunnel_misses = 0
+            self._tunnel_poor = False
+            self._tunnel_next = time.time() + 3
+            return False
+        if not getattr(self, "_tunnel_busy", False) and time.time() >= self._tunnel_next:
+            self._check_tunnel()
+        return self._tunnel_poor
+
+    def _check_tunnel(self):
+        session = getattr(self, "_tunnel_session", None)
+        if session is None or getattr(self, "_tunnel_busy", False):
+            return
+        self._tunnel_busy = True
+
+        def work():
+            try:
+                result = network.tunnel_reaches_internet(session[0])
+            except Exception as exc:
+                store.log_event(f"tunnel check failed: {exc}")
+                result = None
+            GLib.idle_add(lambda: (self._guard(self._tunnel_checked, session, result), False)[1])
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _tunnel_checked(self, session, result):
+        self._tunnel_busy = False
+        if session != getattr(self, "_tunnel_session", None):
+            return
+        if result is False:
+            self._tunnel_misses += 1
+        elif result:
+            self._tunnel_misses = 0
+        poor = self._tunnel_misses >= 2
+        if poor != self._tunnel_poor:
+            self._tunnel_poor = poor
+            name = self._profile_name(self._active_profile_path())
+            if poor:
+                store.log_event(f"{name}: {messages.TUNNEL_STALL}")
+                if not self._tunnel_warned:
+                    self._tunnel_warned = True
+                    self._toast(messages.TUNNEL_STALL)
+                    GLib.idle_add(self._warn_tunnel, session)
+            else:
+                store.log_event(f"{name}: internet through the tunnel recovered")
+        self._tunnel_next = time.time() + (4 if self._tunnel_misses else 15)
+        self.refresh_status()
+
+    def _warn_tunnel(self, session):
+        if session == getattr(self, "_tunnel_session", None) and self._tunnel_poor and self.window.get_visible():
+            self._error(messages.TUNNEL_STALL_BODY, messages.TUNNEL_STALL_TITLE)
+        return False
+
+    def _recheck_network(self):
+        if getattr(self, "_tunnel_poor", False) and self._net_state == "online":
+            self._check_tunnel()
+            self.refresh_status()
+        else:
+            self._check_network(force=True)
 
     def _after_splash(self):
         self.splash = None
@@ -1306,7 +1371,7 @@ class NegroblipApp:
         net_text.pack_start(self.net_title, False, False, 0)
         net_text.pack_start(self.net_detail, False, False, 0)
         self.net_banner.pack_start(net_text, True, True, 0)
-        self.net_retry = self._dialog_button("Recheck", lambda: self._check_network(force=True))
+        self.net_retry = self._dialog_button("Recheck", self._recheck_network)
         self.net_retry.set_valign(Gtk.Align.CENTER)
         self.net_banner.pack_end(self.net_retry, False, False, 0)
         self.net_banner.show_all()
@@ -1429,6 +1494,10 @@ class NegroblipApp:
             info.attach(label, 0, row, 1, 1)
             info.attach(value, 1, row, 1, 1)
             self.info_values[key] = value
+            if key == "Handshake":
+                self._handshake_row = (label, value)
+                for widget in self._handshake_row:
+                    widget.set_no_show_all(True)
         self.stats.pack_start(info, False, False, 0)
         self.root.pack_start(self.stats, False, False, 0)
 
@@ -1984,6 +2053,7 @@ class NegroblipApp:
             box.pack_start(kind, False, False, 0)
             outer.pack_start(box, True, True, 0)
             for icon, tip, handler in (
+                ("user-trash-symbolic", "Delete config", self.delete_profile),
                 ("document-edit-symbolic", "Edit config", self.open_editor),
                 ("tag-symbolic", "Rename", self.rename_profile),
             ):
@@ -2162,6 +2232,56 @@ class NegroblipApp:
         if accepted:
             self._save_alias(path, alias)
             self.refresh_profiles()
+
+    def _profile_in_use(self, path):
+        status = backend.read_status()
+        if self.busy:
+            return path == self.selected or status.get("profile") == Path(path).name
+        return status.get("state") in ("connected", "connecting", "blocked") and self._active_profile_path() == path
+
+    def delete_profile(self, path):
+        name = self._profile_name(path)
+        if self._profile_in_use(path):
+            self._error(messages.DELETE_IN_USE.replace("{name}", name))
+            return
+        dialog, box = self._themed_dialog("Delete config", 380)
+        heading = Gtk.Label(xalign=0)
+        heading.set_markup(
+            f'<span font_family="Quicksand" weight="bold" size="large">{GLib.markup_escape_text(messages.DELETE_HEADING)}</span>'
+        )
+        box.pack_start(heading, False, False, 0)
+        body = Gtk.Label(label=messages.DELETE_BODY.replace("{name}", name), xalign=0)
+        body.set_line_wrap(True)
+        body.set_max_width_chars(44)
+        body.get_style_context().add_class("muted")
+        box.pack_start(body, False, False, 0)
+        buttons = Gtk.Box(spacing=8)
+        cancel = self._dialog_button("Cancel", lambda: dialog.response(Gtk.ResponseType.CANCEL))
+        buttons.pack_start(cancel, True, True, 0)
+        buttons.pack_start(self._dialog_button("Delete", lambda: dialog.response(Gtk.ResponseType.OK), True), True, True, 0)
+        box.pack_start(buttons, False, False, 0)
+        dialog.show_all()
+        cancel.grab_focus()
+        accepted = dialog.run() == Gtk.ResponseType.OK
+        dialog.destroy()
+        if not accepted:
+            return
+        if self._profile_in_use(path):
+            self._error(messages.DELETE_IN_USE.replace("{name}", name))
+            return
+        try:
+            store.delete_profile(self.settings, path)
+        except (OSError, ValueError) as exc:
+            self._error(f"Could not delete {name}: {exc}")
+            return
+        geo.drop_profile(path)
+        store.log_event(f"{name}: config deleted")
+        if self.selected == path:
+            self.selected = None
+        self.refresh_profiles()
+        sync = getattr(self, "_sync_servers", None)
+        if sync is not None:
+            sync()
 
     def open_editor(self, path):
         try:
@@ -2664,13 +2784,15 @@ class NegroblipApp:
     def _update_stats(self, status, state):
         visible = state in ("connected", "blocked")
         if visible:
+            for widget in self._handshake_row:
+                widget.set_visible(status.get("kind") == "wireguard")
             self.gate.set_size_request(100, 92)
             self.stats.show()
             self.stats.show_all()
         else:
             self.gate.set_size_request(112, 108)
             self.stats.hide()
-        mode = "connected" if visible else "idle"
+        mode = f"connected-{status.get('kind')}" if visible else "idle"
         if mode != getattr(self, "_layout_mode", None):
             self._layout_mode = mode
             if self.window.get_visible():
@@ -2707,15 +2829,13 @@ class NegroblipApp:
         if not endpoint and status.get("endpoints"):
             endpoint = status["endpoints"][0]
         kind = status.get("kind") or ""
-        self.info_values["Protocol"].set_text(kind.title() if kind else "—")
+        self.info_values["Protocol"].set_text({"wireguard": "WireGuard", "openvpn": "OpenVPN"}.get(kind, kind or "—"))
         self.info_values["Interface"].set_text(iface or "—")
         self.info_values["Address"].set_text(", ".join(addresses) if addresses else "—")
         self.info_values["Endpoint"].set_text(endpoint or "—")
         self.info_values["Connected"].set_text(self._format_duration(now - started))
         if kind == "wireguard":
             self.info_values["Handshake"].set_text(self._format_handshake(status.get("handshake")))
-        else:
-            self.info_values["Handshake"].set_text("WireGuard only")
         if state == "connected":
             self._track_latency(status)
             self._track_ip(status)
@@ -3041,7 +3161,7 @@ class NegroblipApp:
             return page
 
         # Servers
-        servers = add_page("servers", "Servers", "network-server-symbolic", "Choose the server Connect uses, or edit and rename your configs.")
+        servers = add_page("servers", "Servers", "network-server-symbolic", "Choose the server Connect uses, or edit, rename and delete your configs.")
         group = self._form_group(servers, "Your servers")
         self._settings_list = Gtk.ListBox()
         self._settings_list.get_style_context().add_class("server-list")
@@ -3075,6 +3195,12 @@ class NegroblipApp:
         def sync_servers(*_):
             if getattr(self, "_settings_list", None) is None:
                 return
+            current = {item["path"] for item in self.profiles}
+            for path in [p for p in prompt_checks if p not in current]:
+                prompt_checks.pop(path)
+                holder = options.get_child_by_name(path)
+                if holder is not None:
+                    holder.destroy()
             for item in self.profiles:
                 path = item["path"]
                 if path in prompt_checks:
@@ -3092,6 +3218,9 @@ class NegroblipApp:
             empty.set_visible(not has)
             server_scroll.set_visible(has)
             options_title.set_visible(has)
+            options.set_visible(has)
+            if not has:
+                self._settings_names = {}
             if self.selected in prompt_checks:
                 options.set_visible_child_name(self.selected)
                 options_title.set_text(f"OPTIONS FOR {self._profile_name(self.selected).upper()}")
@@ -3102,6 +3231,7 @@ class NegroblipApp:
             sync_servers()
 
         import_btn.connect("clicked", do_import)
+        self._sync_servers = sync_servers
         self._settings_list.connect("row-selected", lambda *_: GLib.idle_add(lambda: (sync_servers(), False)[1]))
 
         # Connection
@@ -3265,6 +3395,7 @@ class NegroblipApp:
                 split_path = str(store.SPLIT) if self.settings["split_enabled"] else ""
                 self._sync_live("split tunnel", lambda: backend.refresh_split(split_path))
         self._settings_list = None
+        self._sync_servers = None
         self._settings_names = {}
         dialog.destroy()
         if want_access and not had_access:

@@ -27,7 +27,7 @@ TABLE = "17560"
 PROBE_TABLE = "17561"
 WG_TABLE = "17562"
 PROMOTED = RUN / "promoted.json"
-HELPER_VERSION = 8
+HELPER_VERSION = 9
 WARP_ERROR = RUN / "warp-error"
 WARP_LOCK = RUN / "warp.lock"
 WARP_IFACE = "nwarp0"
@@ -52,6 +52,7 @@ WG_QUICK = tool("wg-quick", "/usr/bin/wg-quick")
 WG = tool("wg", "/usr/bin/wg")
 OPENVPN = tool("openvpn", "/usr/sbin/openvpn")
 PING = tool("ping", "/usr/bin/ping")
+SS = tool("ss", "/usr/bin/ss")
 INSTALLED_HELPER = Path("/usr/local/libexec/negroblip-helper")
 POLICY_FILE = Path("/usr/share/polkit-1/actions/local.negroblip.policy")
 RULE_FILE = Path("/etc/polkit-1/rules.d/49-negroblip.rules")
@@ -565,6 +566,42 @@ def apply_dns(servers):
     resolv.write_text("# Negroblip\n" + "".join(f"nameserver {server}\n" for server in servers))
 
 
+def set_tunnel_dns(servers, exclusive=True):
+    if not servers:
+        return
+    if resolvconf_available():
+        payload = "".join(f"nameserver {server}\n" for server in servers)
+        args = [resolvconf_path(), "-a", IFACE_WG] + (["-m", "0", "-x"] if exclusive else [])
+        subprocess.run(args, input=payload, text=True, capture_output=True)
+    else:
+        apply_dns(servers)
+
+
+def ensure_dns(iface):
+    """Give the system a resolver inside the tunnel when the kill switch would block the current one."""
+    if resolvconf_available():
+        return
+    try:
+        text = Path("/etc/resolv.conf").read_text()
+    except OSError:
+        return
+    if text.startswith("# Negroblip"):
+        return
+    servers = re.findall(r"(?m)^\s*nameserver\s+(\S+)", text)
+    if not servers:
+        return
+    for server in servers:
+        try:
+            ip = ipaddress.ip_address(server.split("%")[0])
+        except ValueError:
+            return
+        if ip.is_loopback or route_dev(str(ip)) == iface:
+            return
+    families = iface_families(iface)
+    fallback = ["1.1.1.1", "9.9.9.9"] if 4 in families else ["2606:4700:4700::1111", "2620:fe::fe"]
+    apply_dns(fallback)
+
+
 def restore_dns():
     backup = RUN / "resolv.conf.bak"
     if backup.exists():
@@ -645,13 +682,7 @@ def promote_wireguard(text):
                 Path("/proc/sys/net/ipv4/conf/all/src_valid_mark").write_text("1")
         else:
             run([IP, family, "route", "replace", str(net), "dev", IFACE_WG])
-    servers = profile_dns(text)
-    if servers:
-        if resolvconf_available():
-            payload = "".join(f"nameserver {server}\n" for server in servers)
-            subprocess.run([resolvconf_path(), "-a", IFACE_WG, "-m", "0", "-x"], input=payload, text=True, capture_output=True)
-        else:
-            apply_dns(servers)
+    set_tunnel_dns(profile_dns(text))
 
 
 def clear_wireguard_routes():
@@ -874,13 +905,7 @@ def promote_openvpn(config, endpoints):
             gateway6 = str(ipaddress.ip_address(env["ifconfig_ipv6_remote"]))
             for half in ("::/1", "8000::/1"):
                 add_promoted(["-6", "route", "replace", half, "via", gateway6, "dev", iface])
-    servers = openvpn_dns(env)
-    if servers:
-        if resolvconf_available():
-            payload = "".join(f"nameserver {server}\n" for server in servers)
-            subprocess.run([resolvconf_path(), "-a", iface], input=payload, text=True, capture_output=True)
-        else:
-            apply_dns(servers)
+    set_tunnel_dns(openvpn_dns(env), exclusive=False)
 
 
 def stop_openvpn():
@@ -937,6 +962,7 @@ table inet negroblip_ks {{
     oifname "nwarp0" accept
     meta mark {MARK} accept
 {rules}
+    meta nfproto ipv6 reject with icmpv6 admin-prohibited
   }}
   chain input {{
     type filter hook input priority 0; policy drop;
@@ -1546,24 +1572,85 @@ def verify_tunnel(kind, text, iface, wan_check):
     die("The tunnel came up, but internet access through it failed. Your normal connection was kept.", reason="wan")
 
 
+def _socket_end(text):
+    host, _sep, port = text.rpartition(":")
+    host = host.strip("[]").split("%")[0].strip("[]")
+    ip = ipaddress.ip_address(host)
+    if ip.version == 6 and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return ip, port
+
+
+def reset_stale_connections(skip=(), blocked=False):
+    """Close TCP connections left on the old route so apps reconnect right away."""
+    owners = {}
+    for line in run([IP, "-o", "addr", "show"], check=False).stdout.splitlines():
+        parts = line.split()
+        if len(parts) > 3 and parts[2] in ("inet", "inet6"):
+            try:
+                owners[ipaddress.ip_interface(parts[3]).ip] = parts[1].split("@")[0]
+            except ValueError:
+                pass
+    skip = set(skip)
+    routes = {}
+    stale = []
+    listing = run([SS, "-Htne", "state", "established", "state", "syn-sent"], check=False, timeout=5).stdout
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) < 5 or f"cgroup:/{CGROUP.name}" in parts:
+            continue
+        try:
+            local, lport = _socket_end(parts[3])
+            remote, rport = _socket_end(parts[4])
+        except ValueError:
+            continue
+        if not remote.is_global or local.is_loopback or str(remote) in skip:
+            continue
+        if remote not in routes:
+            routes[remote] = route_dev(str(remote))
+        dev = routes[remote]
+        owner = owners.get(local)
+        if blocked and owner != IFACE_WG:
+            stale.append((local, lport, remote, rport))
+            continue
+        if owner is not None and (owner == dev or not dev):
+            continue
+        if owner is not None and not (owner == IFACE_WG or dev == IFACE_WG):
+            continue
+        stale.append((local, lport, remote, rport))
+    for start in range(0, len(stale), 40):
+        terms = []
+        for local, lport, remote, rport in stale[start:start + 40]:
+            wrap = (lambda ip: f"[{ip}]") if local.version == 6 else str
+            terms.append(f"( src {wrap(local)}:{lport} and dst {wrap(remote)}:{rport} )")
+        run([SS, "-K", "-Htn", " or ".join(terms)], check=False, timeout=5)
+
+
 def disconnect():
     stop_watcher()
+    status = read_status()
+    was_up = status.get("state") in ("connected", "blocked", "connecting")
+    # Hand traffic back to the normal connection in one step, before tearing the tunnel down.
+    disable_kill_switch()
+    clear_promoted()
+    clear_wireguard_routes()
+    restore_dns()
     if WARP_STATE.exists() or Path(f"/sys/class/net/{WARP_IFACE}").exists():
         warp_down()
     WARP_ERROR.unlink(missing_ok=True)
-    restore_dns()
     clear_probe_routes()
-    clear_promoted()
-    clear_wireguard_routes()
-    status = read_status()
+    clear_split()
+    disable_isolation()
     if status.get("kind") == "wireguard":
         stop_wireguard()
     else:
         stop_openvpn()
         stop_wireguard()
-    clear_split()
-    disable_kill_switch()
-    disable_isolation()
+    if was_up:
+        try:
+            reset_stale_connections()
+        except Exception:
+            pass
     write_status(state="disconnected", detail="", profile="", kind="", iface="", kill_switch=False, split_path="",
                  reason="", reason_value="", isolate=False, subnets=[])
 
@@ -1611,10 +1698,16 @@ def connect(profile_text, kill_switch, split_path, auth_file, wan_check=True, is
             promote_wireguard(config)
         else:
             promote_openvpn(config, endpoints)
-        if kill_switch:
-            enable_kill_switch(endpoints, iface)
         if split_path:
             apply_split(split_path)
+        if kill_switch:
+            if full_tunnel(kind, config):
+                ensure_dns(iface)
+            enable_kill_switch(endpoints, iface)
+        try:
+            reset_stale_connections(endpoints, blocked=bool(kill_switch))
+        except Exception:
+            pass
         write_status(
             state="connected",
             detail="Connected",
@@ -2099,6 +2192,8 @@ def main():
                 print("Connect before enabling the kill switch.", file=sys.stderr)
                 raise SystemExit(1)
             try:
+                if status.get("wan_target"):
+                    ensure_dns(status.get("iface") or "ngate0")
                 enable_kill_switch(status.get("endpoints") or [], status.get("iface") or "ngate0")
             except SystemExit:
                 write_status(**{k: v for k, v in status.items() if k != "updated"})

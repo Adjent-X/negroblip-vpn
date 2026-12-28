@@ -67,6 +67,9 @@ HELPER_FAILED = "Dis bitch choked. The VPN helper failed."
 
 # Config editor and rename popups.
 DISCARD_EDITS = "You finna throw dat away? Discard your unsaved changes to this config?"
+DELETE_HEADING = "Delete this config?"
+DELETE_BODY = "{name} will be removed from NegroBlip along with its IP history and saved options."
+DELETE_IN_USE = "{name} is in use. Disconnect from it before deleting it."
 RENAME_HEADING = "Gimme a name for dis hoe"
 
 # System check popup.
@@ -100,7 +103,12 @@ SPLASH_LINES = [
 OFFLINE_HEADING = "Yo Wi-Fi ghosted us"
 OFFLINE_BODY = "{detail}\n\nNegroBlip will be ready again once your internet is back."
 LINK_LOST = "Your network connection dropped. The VPN can't reach anything until it's back."
-TUNNEL_STALL = "No response through the tunnel. Check your internet or reconnect."
+TUNNEL_STALL_TITLE = "Poor WAN/NAT health"
+TUNNEL_STALL = "VPN's connected but WAN and/or NAT health is poor."
+TUNNEL_STALL_BODY = (
+    "VPN's connected but WAN and/or NAT health is poor.\n\n"
+    "Traffic isn't reaching the internet through this VPN server. Try reconnecting or switching to another server."
+)
 
 # WARP status badge and notification.
 WARP_FAILED = "WARP couldn't connect. Traffic is staying on your VPN server."
