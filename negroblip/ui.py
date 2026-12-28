@@ -2068,7 +2068,6 @@ class NegroblipApp:
         actions.set_no_show_all(True)
         actions.hide()
         dialog.get_content_area().set_spacing(0)
-        dialog.connect("notify::title", lambda d, _p: header.set_title(d.get_title() or ""))
         return dialog
 
     def _dialog_actions(self, dialog, cancel, accept):
