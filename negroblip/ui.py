@@ -19,7 +19,8 @@ gi.require_version("Gtk", "3.0")
 gi.require_version("Gdk", "3.0")
 gi.require_version("GdkPixbuf", "2.0")
 gi.require_version("Pango", "1.0")
-from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango
+gi.require_version("PangoCairo", "1.0")
+from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo
 
 from . import apps, backend, geo, messages, network, preflight, presence, splash, store, warp
 
@@ -537,6 +538,70 @@ class StatusNotifier(dbus.service.Object):
         pass
 
 
+class BlurLabel(Gtk.Label):
+    """A label that can smear its text so it can't be read."""
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.blurred = False
+        self._cache = None
+
+    def set_blurred(self, blurred):
+        blurred = bool(blurred)
+        if blurred != self.blurred:
+            self.blurred = blurred
+            self.queue_draw()
+
+    def do_draw(self, cr):
+        if not self.blurred:
+            return Gtk.Label.do_draw(self, cr)
+        width, height = self.get_allocated_width(), self.get_allocated_height()
+        layout = self.get_layout()
+        ox, oy = self.get_layout_offsets()
+        alloc = self.get_allocation()
+        ox, oy = ox - alloc.x, oy - alloc.y
+        color = self.get_style_context().get_color(self.get_state_flags())
+        key = (self.get_text(), width, height, ox, oy, layout.get_pixel_size(), color.to_string())
+        if self._cache is None or self._cache[0] != key:
+            self._cache = (key, self._render(layout, ox, oy, width, height, color))
+        cr.set_source_surface(self._cache[1], -4, -4)
+        cr.paint()
+        return False
+
+    def _render(self, layout, ox, oy, width, height, color):
+        pad = 4
+        w, h = max(1, width) + 2 * pad, max(1, height) + 2 * pad
+        source = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+        sc = cairo.Context(source)
+        options = cairo.FontOptions()
+        options.set_antialias(cairo.ANTIALIAS_GRAY)
+        sc.set_font_options(options)
+        sc.set_source_rgba(0, 0, 0, 1)
+        sc.move_to(ox + pad, oy + pad)
+        PangoCairo.show_layout(sc, layout)
+        # Downscale and scale back up with smoothing for a cheap blur.
+        for factor in (4, 2):
+            small = cairo.ImageSurface(cairo.FORMAT_A8, max(1, w // factor), max(1, h // factor))
+            sc = cairo.Context(small)
+            sc.scale(small.get_width() / w, small.get_height() / h)
+            sc.set_source_surface(source, 0, 0)
+            sc.get_source().set_filter(cairo.FILTER_GOOD)
+            sc.paint()
+            target = cairo.ImageSurface(cairo.FORMAT_A8, w, h)
+            tc = cairo.Context(target)
+            tc.scale(w / small.get_width(), h / small.get_height())
+            tc.set_source_surface(small, 0, 0)
+            tc.get_source().set_filter(cairo.FILTER_BILINEAR)
+            tc.paint()
+            source = target
+        full = cairo.ImageSurface(cairo.FORMAT_ARGB32, w, h)
+        fc = cairo.Context(full)
+        Gdk.cairo_set_source_rgba(fc, color)
+        for _ in range(3):
+            fc.mask_surface(source, 0, 0)
+        return full
+
+
 class FlagBadge(Gtk.DrawingArea):
     _pixbufs = {}
 
@@ -965,9 +1030,15 @@ class NegroblipApp:
         else:
             self._warp_retry_at = time.time() + min(300, 20 * 2 ** (self._warp_failures - 1))
 
+    def _set_server_ip_hidden(self, hidden):
+        if hidden != getattr(self, "_hide_server_ip", False):
+            self._hide_server_ip = hidden
+            self._refresh_location()
+
     def _watch_warp(self, state):
         if state != "connected":
             self.warp_badge.hide()
+            self._set_server_ip_hidden(False)
             return
         up = Path("/sys/class/net/nwarp0").exists()
         wanted = bool(self.settings.get("warp_routing", True))
@@ -994,6 +1065,7 @@ class NegroblipApp:
             style.add_class("chip-bad")
         else:
             text = "WARP off"
+        self._set_server_ip_hidden(text == "WARP on")
         self.warp_badge.set_text(text)
         self.warp_badge.set_tooltip_text(tip or None)
         self.warp_badge.show()
@@ -1444,13 +1516,17 @@ class NegroblipApp:
         self.location_name.set_ellipsize(Pango.EllipsizeMode.END)
         self.location_name.set_max_width_chars(40)
         self.location_name.get_style_context().add_class("location-name")
+        self.location_ip = BlurLabel(label="", xalign=0)
         self.location_sub = Gtk.Label(label="--", xalign=0)
         self.location_sub.set_ellipsize(Pango.EllipsizeMode.END)
-        self.location_sub.set_max_width_chars(48)
-        self.location_sub.get_style_context().add_class("muted")
-        self.location_sub.get_style_context().add_class("location-sub")
+        self.location_sub.set_max_width_chars(40)
+        sub_row = Gtk.Box(spacing=0)
+        for label in (self.location_ip, self.location_sub):
+            label.get_style_context().add_class("muted")
+            label.get_style_context().add_class("location-sub")
+            sub_row.pack_start(label, False, False, 0)
         location_text.pack_start(self.location_name, False, False, 0)
-        location_text.pack_start(self.location_sub, False, False, 0)
+        location_text.pack_start(sub_row, False, False, 0)
         location.pack_start(location_text, False, False, 0)
         self.location_btn.add(location)
         self.root.pack_start(self.location_btn, False, False, 0)
@@ -1487,7 +1563,7 @@ class NegroblipApp:
         )):
             label = Gtk.Label(label=key, xalign=0)
             label.get_style_context().add_class("stat-key")
-            value = Gtk.Label(label="—", xalign=0)
+            value = (BlurLabel if key == "Endpoint" else Gtk.Label)(label="—", xalign=0)
             value.set_line_wrap(True)
             value.set_max_width_chars(28)
             value.get_style_context().add_class("stat-value")
@@ -1679,14 +1755,21 @@ class NegroblipApp:
         info = geo.location_info(path) if path else None
         self.location_flag.set_code((info or {}).get("code", ""))
         self.location_name.set_text(geo.location_text(info))
+        hidden = getattr(self, "_hide_server_ip", False)
+        self.location_ip.set_blurred(hidden)
+        self.info_values["Endpoint"].set_blurred(hidden)
         if info:
-            self.location_sub.set_text(f"{info.get('ip', '--')} · {geo.network_text(info)}")
+            self.location_ip.set_text(info.get("ip", "--"))
+            self.location_sub.set_text(f" · {geo.network_text(info)}")
             server = geo.server_info(path)
-            tip = f"{geo.location_text(info)}\n{info.get('ip', '--')} · {geo.network_text(info)}"
+            shown = "Hidden while WARP is on" if hidden else info.get("ip", "--")
+            tip = f"{geo.location_text(info)}\n{shown} · {geo.network_text(info)}"
             if server and server.get("ip") != info.get("ip"):
-                tip += f"\nServer: {server.get('ip')} · {geo.location_text(server)} · {geo.network_text(server)}"
+                server_ip = "Hidden while WARP is on" if hidden else server.get("ip")
+                tip += f"\nServer: {server_ip} · {geo.location_text(server)} · {geo.network_text(server)}"
             self.location_btn.set_tooltip_text(tip + "\nClick to see IP history")
         else:
+            self.location_ip.set_text("")
             self.location_sub.set_text("--")
             self.location_btn.set_tooltip_text("Click to see IP history")
         return False

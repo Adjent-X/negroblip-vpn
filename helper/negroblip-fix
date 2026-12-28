@@ -1,7 +1,9 @@
 #!/usr/bin/python3
 """Applies a fixed set of system fixes found by the NegroBlip startup check. Invoked through pkexec."""
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -83,6 +85,89 @@ def apply_sysctl(values):
     write(SYSCTL_FILE, [f"{key} = {value}" for key, value in saved.items()])
 
 
+NO_WAN_IPV6 = Path("/etc/negroblip/no-wan-ipv6.json")
+DISPATCHER = Path("/etc/NetworkManager/dispatcher.d/90-negroblip-ipv6")
+DISPATCHER_SCRIPT = """#!/bin/sh
+# Written by NegroBlip: keep IPv6 off the physical network interfaces.
+case "$2" in
+  pre-up|up|dhcp4-change|dhcp6-change|connectivity-change|reapply) ;;
+  *) exit 0 ;;
+esac
+case "$1" in
+  ""|*[!A-Za-z0-9_.-]*) exit 0 ;;
+esac
+if [ -e "/sys/class/net/$1/device" ] && [ -w "/proc/sys/net/ipv6/conf/$1/disable_ipv6" ]; then
+  echo 1 > "/proc/sys/net/ipv6/conf/$1/disable_ipv6"
+fi
+exit 0
+"""
+
+
+def write_exec(path, text, mode):
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(text)
+    os.chmod(tmp, mode)
+    tmp.replace(path)
+
+
+def wan_ifaces():
+    found = []
+    for link in sorted(Path("/sys/class/net").iterdir()):
+        if (link / "device").exists() and re.fullmatch(r"[A-Za-z0-9_.-]+", link.name):
+            found.append(link.name)
+    return found
+
+
+def disable_wan_ipv6():
+    """Keep IPv6 available for tunnels while turning it off on the physical uplinks."""
+    try:
+        saved = json.loads(NO_WAN_IPV6.read_text())
+        if not isinstance(saved, dict):
+            saved = {}
+    except (OSError, ValueError):
+        saved = {}
+    ifaces = wan_ifaces()
+    nmcli = shutil.which("nmcli", path=SYSTEM_PATH)
+    if nmcli:
+        env = {"PATH": SYSTEM_PATH, "LANG": "C"}
+        listing = subprocess.run([nmcli, "-t", "-f", "UUID,TYPE", "connection", "show"],
+                                 capture_output=True, text=True, env=env).stdout
+        profiles = saved.setdefault("connections", {})
+        for line in listing.splitlines():
+            uuid, _, kind = line.partition(":")
+            if kind not in ("802-3-ethernet", "802-11-wireless") or not re.fullmatch(r"[0-9a-f-]{36}", uuid):
+                continue
+            method = subprocess.run([nmcli, "-g", "ipv6.method", "connection", "show", uuid],
+                                    capture_output=True, text=True, env=env).stdout.strip()
+            if method and method not in ("disabled", "ignore"):
+                profiles.setdefault(uuid, method)
+                for off in ("disabled", "ignore"):
+                    result = subprocess.run([nmcli, "connection", "modify", uuid, "ipv6.method", off],
+                                            capture_output=True, text=True, env=env)
+                    if result.returncode == 0:
+                        break
+                else:
+                    profiles.pop(uuid, None)
+        if DISPATCHER.parent.is_dir():
+            write_exec(DISPATCHER, DISPATCHER_SCRIPT, 0o755)
+    saved["interfaces"] = sorted(set(saved.get("interfaces") or []) | set(ifaces))
+    write_exec(NO_WAN_IPV6, json.dumps(saved, indent=2) + "\n", 0o644)
+    lines = [line for line in read_lines(SYSCTL_FILE)]
+    for name in ifaces:
+        key = f"net/ipv6/conf/{name}/disable_ipv6" if "." in name else f"net.ipv6.conf.{name}.disable_ipv6"
+        entry = f"{key} = 1"
+        if entry not in lines:
+            lines.append(entry)
+        knob = Path("/proc/sys/net/ipv6/conf", name, "disable_ipv6")
+        if knob.exists():
+            knob.write_text("1")
+    write(SYSCTL_FILE, lines)
+
+
 def main():
     if os.geteuid() != 0:
         print("Root is required.", file=sys.stderr)
@@ -115,6 +200,8 @@ def main():
             if name == "bbr":
                 load_module("tcp_bbr")
             apply_sysctl(SYSCTLS[name])
+            if name == "ipv6":
+                disable_wan_ipv6()
         except (RuntimeError, OSError) as exc:
             errors.append(str(exc))
     if errors:

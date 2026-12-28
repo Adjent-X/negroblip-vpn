@@ -44,6 +44,25 @@ if [ "$ACTION" = uninstall ]; then
   rm -rf "$TARGET"
   rm -f "$BIN" "$APPS/negroblip.desktop" "$APPS/negroblip-live.desktop" "$CONFIG_HOME/autostart/negroblip.desktop"
   for size in $SIZES 28 36; do rm -f "$ICONS/${size}x${size}/apps/negroblip.png"; done
+  if [ -e /etc/negroblip/no-wan-ipv6.json ]; then
+    as_root /usr/bin/python3 -c '
+import json, pathlib, shutil, subprocess
+saved = json.loads(pathlib.Path("/etc/negroblip/no-wan-ipv6.json").read_text())
+pathlib.Path("/etc/NetworkManager/dispatcher.d/90-negroblip-ipv6").unlink(missing_ok=True)
+conf = pathlib.Path("/etc/sysctl.d/90-negroblip.conf")
+if conf.exists():
+    keep = [l for l in conf.read_text().splitlines(True) if not ("disable_ipv6" in l and l.strip().endswith("1"))]
+    conf.write_text("".join(keep))
+for name in saved.get("interfaces", []):
+    knob = pathlib.Path("/proc/sys/net/ipv6/conf", name, "disable_ipv6")
+    if knob.exists():
+        knob.write_text("0")
+if shutil.which("nmcli"):
+    for uuid, method in saved.get("connections", {}).items():
+        subprocess.run(["nmcli", "connection", "modify", uuid, "ipv6.method", method], capture_output=True)
+pathlib.Path("/etc/negroblip/no-wan-ipv6.json").unlink()
+'
+  fi
   if [ -e /usr/local/libexec/negroblip-helper ]; then
     as_root sh -c '/usr/local/libexec/negroblip-helper disconnect >/dev/null 2>&1 || true
       rm -f /usr/local/libexec/negroblip-helper /usr/share/polkit-1/actions/local.negroblip.policy /etc/polkit-1/rules.d/49-negroblip.rules

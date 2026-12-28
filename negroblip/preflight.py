@@ -147,11 +147,27 @@ def check_ipv6(ctx):
                        "WireGuard configs that use IPv6 will fail until ipv6.disable=1 is removed from the boot options.")]
     if _sysctl("net.ipv6.conf.all.disable_ipv6") == "1" or _sysctl("net.ipv6.conf.default.disable_ipv6") == "1":
         users = [item["name"] for item, text in ctx["profiles"] if _uses_ipv6(item, text)]
+        note = "IPv6 will be on for VPN tunnels and off on your WAN interface, so your ISP's IPv6 address stays hidden."
         if users:
             return [_issue("ipv6", "error", "IPv6 is disabled",
-                           f"{', '.join(users)} uses IPv6 and will fail to connect until IPv6 is enabled.", "sysctl:ipv6")]
+                           f"{', '.join(users)} uses IPv6 and will fail to connect until IPv6 is enabled. {note}", "sysctl:ipv6")]
         return [_issue("ipv6", "warning", "IPv6 is disabled",
-                       "Enable IPv6 so WireGuard configs with IPv6 addresses can connect.", "sysctl:ipv6")]
+                       f"WireGuard configs with IPv6 addresses need IPv6. {note}", "sysctl:ipv6")]
+    exposed = []
+    try:
+        for link in sorted(Path("/sys/class/net").iterdir()):
+            if (link / "device").exists() and _read(Path("/proc/sys/net/ipv6/conf", link.name, "disable_ipv6")) == "0":
+                exposed.append(link.name)
+    except OSError:
+        pass
+    if exposed and not Path("/etc/negroblip/no-wan-ipv6.json").exists():
+        return [_issue("wan-ipv6", "tip", "Keep IPv6 only for VPN tunnels",
+                       f"Turns IPv6 off on {', '.join(exposed)} so your ISP's IPv6 address can't show up next to the tunnel.",
+                       "sysctl:ipv6")]
+    if exposed:
+        return [_issue("ipv6-wan", "warning", "IPv6 is back on your WAN interface",
+                       f"IPv6 was turned back on for {', '.join(exposed)}. Apply the IPv6 fix again to keep it off.",
+                       "sysctl:ipv6")]
     return []
 
 

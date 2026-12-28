@@ -27,7 +27,8 @@ TABLE = "17560"
 PROBE_TABLE = "17561"
 WG_TABLE = "17562"
 PROMOTED = RUN / "promoted.json"
-HELPER_VERSION = 9
+HELPER_VERSION = 10
+NO_WAN_IPV6 = Path("/etc/negroblip/no-wan-ipv6.json")
 WARP_ERROR = RUN / "warp-error"
 WARP_LOCK = RUN / "warp.lock"
 WARP_IFACE = "nwarp0"
@@ -471,6 +472,25 @@ def endpoints_for(kind, text):
     if hosts and not addresses:
         resolve_host(hosts[0])
     return addresses
+
+
+def enforce_no_wan_ipv6():
+    """Reapply the IPv6 fix that keeps IPv6 off the physical uplinks."""
+    if not NO_WAN_IPV6.exists():
+        return
+    try:
+        links = list(Path("/sys/class/net").iterdir())
+    except OSError:
+        return
+    for link in links:
+        if not (link / "device").exists():
+            continue
+        knob = Path("/proc/sys/net/ipv6/conf", link.name, "disable_ipv6")
+        try:
+            if knob.read_text().strip() != "1":
+                knob.write_text("1")
+        except OSError:
+            pass
 
 
 def save_routes():
@@ -1295,6 +1315,8 @@ def watch_loop():
             publish_tunnel_stats(status)
         except Exception:
             pass
+        if ticks % 10 == 0:
+            enforce_no_wan_ipv6()
         if status.get("state") == "connected" and ticks % 3 == 0:
             try:
                 sample_latency(status)
@@ -1662,7 +1684,10 @@ def connect(profile_text, kill_switch, split_path, auth_file, wan_check=True, is
     kind, text = detect_kind(profile)
     if kind == "wireguard":
         text = sanitize_wireguard(text)
+    enforce_no_wan_ipv6()
     endpoints = endpoints_for(kind, text)
+    if NO_WAN_IPV6.exists() and any(":" not in address for address in endpoints):
+        endpoints = [address for address in endpoints if ":" not in address]
     auth_data = b""
     if auth_file:
         try:
