@@ -2973,7 +2973,7 @@ class NegroblipApp:
         elif state == "blocked":
             self.status_label.set_text("Blocked")
             self.status_label.get_style_context().add_class("status-bad")
-            self.detail_label.set_text(status.get("detail") or "Kill switch is blocking traffic.")
+            self.detail_label.set_text(status.get("detail") or "Kill switch is blocking WAN traffic.")
             self.connect_btn.set_label("Disconnect")
             self._set_connect_style(True)
             icon = ICON_BLOCKED
@@ -3320,7 +3320,8 @@ class NegroblipApp:
         # Connection
         connection = add_page("connection", "Connection", "network-vpn-symbolic", "How NegroBlip connects and protects your traffic.")
         group = self._form_group(connection, "Protection")
-        kill = self._form_switch(group, "Kill switch", self.settings.get("kill_switch"), "Block traffic if the tunnel drops.")
+        kill = self._form_switch(group, "Kill switch", self.settings.get("kill_switch"),
+                                 "Block WAN traffic if the tunnel drops. Local network access stays available.")
         isolate = self._form_switch(group, "Isolate private subnet", self.settings.get("isolate_subnet"),
                                     "Drop all traffic from the VPN's private subnet that doesn't come from the gateway.")
         group = self._form_group(connection, "Connecting")

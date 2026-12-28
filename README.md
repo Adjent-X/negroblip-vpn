@@ -34,7 +34,7 @@ A Linux desktop client for WireGuard and OpenVPN.
 
 - WireGuard and OpenVPN profiles with custom aliases and a built-in config editor
 - Connection verification before traffic is routed, with cancel and retries
-- Kill switch, private subnet isolation and per-app split tunneling
+- Kill switch that blocks WAN leaks while keeping local network access, plus private subnet isolation and per-app split tunneling
 - Optional Cloudflare WARP port routing while connected
 - Live speeds, latency tracking and IP/ASN history
 - Startup system checks with suggested optimizations and a tested tunnel MTU

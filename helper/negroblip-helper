@@ -27,7 +27,7 @@ TABLE = "17560"
 PROBE_TABLE = "17561"
 WG_TABLE = "17562"
 PROMOTED = RUN / "promoted.json"
-HELPER_VERSION = 10
+HELPER_VERSION = 11
 NO_WAN_IPV6 = Path("/etc/negroblip/no-wan-ipv6.json")
 WARP_ERROR = RUN / "warp-error"
 WARP_LOCK = RUN / "warp.lock"
@@ -615,7 +615,7 @@ def ensure_dns(iface):
             ip = ipaddress.ip_address(server.split("%")[0])
         except ValueError:
             return
-        if ip.is_loopback or route_dev(str(ip)) == iface:
+        if not ip.is_global or route_dev(str(ip)) == iface:
             return
     families = iface_families(iface)
     fallback = ["1.1.1.1", "9.9.9.9"] if 4 in families else ["2606:4700:4700::1111", "2620:fe::fe"]
@@ -961,6 +961,10 @@ def nft_delete(table):
     run([NFT, "delete", "table", "inet", table], check=False)
 
 
+LAN4 = "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4, 255.255.255.255"
+LAN6 = "fc00::/7, fe80::/10, ff00::/8"
+
+
 def enable_kill_switch(endpoints, iface):
     nft_delete("negroblip_ks")
     endpoint_rules = []
@@ -975,8 +979,8 @@ table inet negroblip_ks {{
     oifname "lo" accept
     ct state established,related accept
     udp dport {{ 67, 68 }} accept
-    ip protocol icmp accept
-    ip6 nexthdr ipv6-icmp accept
+    ip daddr {{ {LAN4} }} accept
+    ip6 daddr {{ {LAN6} }} accept
     oifname "{iface}" accept
     oifname "ngate*" accept
     oifname "nwarp0" accept
@@ -989,6 +993,8 @@ table inet negroblip_ks {{
     iifname "lo" accept
     ct state established,related accept
     udp sport {{ 67, 68 }} accept
+    ip saddr {{ {LAN4} }} accept
+    ip6 saddr {{ {LAN6} }} accept
     iifname "{iface}" accept
     iifname "ngate*" accept
     iifname "nwarp0" accept
@@ -1306,7 +1312,7 @@ def watch_loop():
             disable_isolation()
             warp_down()
             if status.get("kill_switch"):
-                write_status(state="blocked", detail="Tunnel dropped. Kill switch is blocking traffic.")
+                write_status(state="blocked", detail="Tunnel dropped. Kill switch is blocking WAN traffic.")
             else:
                 disconnect()
                 write_status(detail="Tunnel dropped. Your normal connection was restored.")
