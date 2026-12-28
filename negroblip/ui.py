@@ -9,6 +9,7 @@ import time
 from collections import deque
 from pathlib import Path
 
+import cairo
 import dbus
 import dbus.mainloop.glib
 import dbus.service
@@ -59,12 +60,7 @@ window.negroblip, .negroblip-root, dialog.negroblip-dialog {
 .muted { color: #c9a0a0; }
 .negroblip-light .muted { color: #7a4545; }
 .hero {
-  background-image: linear-gradient(160deg, #2a0808, #0c0404 62%);
-  border-radius: 14px;
   padding: 2px 10px 10px 10px;
-}
-.negroblip-light .hero {
-  background-image: linear-gradient(160deg, #ffffff, #ffeaea);
 }
 .status-off { color: #f0d0d0; font-size: 18px; font-weight: 700; }
 .status-on { color: #ff3b3b; font-size: 18px; font-weight: 700; }
@@ -151,8 +147,6 @@ list, listbox, scrolledwindow { background-color: transparent; }
 .negroblip-live.negroblip-light .eyebrow { color: #0d8a32; }
 .negroblip-live .muted { color: #9dccab; }
 .negroblip-live.negroblip-light .muted { color: #3d6b4a; }
-.negroblip-live .hero { background-image: linear-gradient(160deg, #0c2c14, #040c06 62%); }
-.negroblip-live.negroblip-light .hero { background-image: linear-gradient(160deg, #ffffff, #e5ffe9); }
 .negroblip-live .status-off, .negroblip-live .status-on { color: #3dff6a; }
 .negroblip-live.negroblip-light .status-off, .negroblip-live.negroblip-light .status-on { color: #0d8a32; }
 .negroblip-live .connect { background-image: linear-gradient(90deg, #0d6a28, #1ab048); }
@@ -1457,6 +1451,8 @@ class NegroblipApp:
 
         hero = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
         hero.get_style_context().add_class("hero")
+        self.hero = hero
+        hero.connect("draw", self._draw_hero)
         self.gate = Gtk.DrawingArea()
         self.gate.set_size_request(112, 108)
         self.gate.connect("draw", self._draw_gate)
@@ -1591,6 +1587,35 @@ class NegroblipApp:
             cached[key] = GdkPixbuf.Pixbuf.new_from_file_at_size(str(ICON_DIR / name), size, size)
             self._logo_cache = cached
         return cached[key]
+
+    def _draw_hero(self, widget, cr):
+        # Painted here because GTK3 misrenders CSS gradients on partial redraws.
+        width = widget.get_allocated_width()
+        height = widget.get_allocated_height()
+        live = getattr(self, "_live", False)
+        if self.dark:
+            start, end = ((0x0c, 0x2c, 0x14), (0x04, 0x0c, 0x06)) if live else ((0x2a, 0x08, 0x08), (0x0c, 0x04, 0x04))
+            stop = 0.62
+        else:
+            start, end = (0xff, 0xff, 0xff), ((0xe5, 0xff, 0xe9) if live else (0xff, 0xea, 0xea))
+            stop = 1.0
+        angle = math.radians(160)
+        dx, dy = math.sin(angle), -math.cos(angle)
+        half = (abs(width * dx) + abs(height * dy)) / 2
+        cx, cy = width / 2, height / 2
+        gradient = cairo.LinearGradient(cx - dx * half, cy - dy * half, cx + dx * half, cy + dy * half)
+        gradient.add_color_stop_rgb(0, *(c / 255 for c in start))
+        gradient.add_color_stop_rgb(stop, *(c / 255 for c in end))
+        r = 14
+        cr.new_sub_path()
+        cr.arc(width - r, r, r, -math.pi / 2, 0)
+        cr.arc(width - r, height - r, r, 0, math.pi / 2)
+        cr.arc(r, height - r, r, math.pi / 2, math.pi)
+        cr.arc(r, r, r, math.pi, 1.5 * math.pi)
+        cr.close_path()
+        cr.set_source(gradient)
+        cr.fill()
+        return False
 
     def _draw_gate(self, widget, cr):
         width = widget.get_allocated_width()
@@ -2989,6 +3014,7 @@ class NegroblipApp:
                 style.remove_class("negroblip-live")
         self.mark.set_from_pixbuf(self._logo_pixbuf(34, live=live))
         self._apply_window_icon(live)
+        self.hero.queue_draw()
         self.gate.queue_draw()
         self.graph.queue_draw()
 
