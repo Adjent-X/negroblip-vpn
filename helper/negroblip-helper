@@ -1,0 +1,2139 @@
+#!/usr/bin/python3
+"""Root helper for Negroblip. Invoked through pkexec."""
+
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shlex
+import shutil
+import signal
+import socket
+import stat
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+RUN = Path("/run/negroblip")
+STATUS = RUN / "status.json"
+ROUTES = RUN / "routes.json"
+CGROUP = Path("/sys/fs/cgroup/negroblip-direct")
+IFACE_WG = "ngate0"
+MARK = "0x756d"
+TABLE = "17560"
+PROBE_TABLE = "17561"
+WG_TABLE = "17562"
+PROMOTED = RUN / "promoted.json"
+HELPER_VERSION = 8
+WARP_ERROR = RUN / "warp-error"
+WARP_LOCK = RUN / "warp.lock"
+WARP_IFACE = "nwarp0"
+WARP_MARK = "0x7761"
+WARP_TABLE = "17563"
+WARP_STATE = RUN / "warp.json"
+WARP_PORTS = "80, 443, 19302, 8080, 8443, 3478-3480"
+CANCEL_FILE = RUN / "cancel"
+WAN_TARGETS = (("1.1.1.1", 443), ("8.8.8.8", 443), ("9.9.9.9", 443))
+WAN_TARGETS6 = (("2606:4700:4700::1111", 443), ("2001:4860:4860::8888", 443))
+SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin"
+os.environ["PATH"] = SYSTEM_PATH
+
+
+def tool(name, fallback):
+    return shutil.which(name, path=SYSTEM_PATH) or fallback
+
+
+NFT = tool("nft", "/usr/sbin/nft")
+IP = tool("ip", "/usr/sbin/ip")
+WG_QUICK = tool("wg-quick", "/usr/bin/wg-quick")
+WG = tool("wg", "/usr/bin/wg")
+OPENVPN = tool("openvpn", "/usr/sbin/openvpn")
+PING = tool("ping", "/usr/bin/ping")
+INSTALLED_HELPER = Path("/usr/local/libexec/negroblip-helper")
+POLICY_FILE = Path("/usr/share/polkit-1/actions/local.negroblip.policy")
+RULE_FILE = Path("/etc/polkit-1/rules.d/49-negroblip.rules")
+ACCESS_USERS = Path("/etc/negroblip/access-users")
+POLICY_ACTION = "local.negroblip.helper"
+
+WG_KEYS = {
+    "privatekey", "address", "dns", "mtu", "listenport", "fwmark", "table",
+    "publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive",
+}
+OVPN_INLINE = {
+    "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12",
+    "crl-verify", "dh", "secret", "extra-certs", "http-proxy-user-pass",
+    "peer-fingerprint", "auth-user-pass",
+}
+OVPN_FILES = {
+    "ca", "cert", "key", "tls-auth", "tls-crypt", "tls-crypt-v2", "pkcs12",
+    "crl-verify", "dh", "secret", "extra-certs", "auth-user-pass",
+}
+OVPN_ALLOWED = OVPN_FILES | {
+    "client", "tls-client", "pull", "pull-filter", "dev", "dev-type", "proto",
+    "remote", "remote-random", "remote-random-hostname", "port", "rport", "lport",
+    "nobind", "bind", "local", "float", "resolv-retry", "persist-key", "persist-tun",
+    "persist-remote-ip", "cipher", "data-ciphers", "data-ciphers-fallback", "ncp-ciphers",
+    "ncp-disable", "auth", "auth-nocache", "auth-retry", "auth-token", "static-challenge",
+    "comp-lzo", "compress", "allow-compression", "verb", "mute", "mute-replay-warnings",
+    "remote-cert-tls", "remote-cert-ku", "remote-cert-eku", "ns-cert-type",
+    "verify-x509-name", "peer-fingerprint", "tls-version-min", "tls-version-max",
+    "tls-cipher", "tls-ciphersuites", "tls-cert-profile", "tls-timeout", "key-direction",
+    "keysize", "reneg-sec", "reneg-bytes", "reneg-pkts", "hand-window", "tran-window",
+    "keepalive", "ping", "ping-restart", "ping-exit", "ping-timer-rem", "inactive",
+    "explicit-exit-notify", "connect-retry", "connect-retry-max", "connect-timeout",
+    "server-poll-timeout", "single-session", "tun-mtu", "tun-mtu-extra", "link-mtu",
+    "mssfix", "fragment", "mtu-disc", "sndbuf", "rcvbuf", "fast-io", "txqueuelen",
+    "redirect-gateway", "redirect-private", "route", "route-ipv6", "route-gateway",
+    "route-metric", "route-delay", "route-nopull", "route-noexec", "max-routes",
+    "allow-pull-fqdn", "dhcp-option", "dns", "block-outside-dns", "block-ipv6",
+    "topology", "ifconfig", "ifconfig-ipv6", "ifconfig-nowarn", "push-peer-info",
+    "setenv", "setenv-safe", "ignore-unknown-option", "disable-dco", "disable-occ",
+    "http-proxy", "http-proxy-retry", "http-proxy-timeout", "socks-proxy",
+    "socks-proxy-retry", "proto-force", "compat-mode", "providers", "engine",
+    "machine-readable-output", "replay-window", "no-replay", "ecdh-curve",
+    "tls-groups", "prng", "shaper", "passtos", "mark", "bind-dev", "ip-win32",
+    "register-dns", "route-method", "windows-driver", "tap-sleep", "show-net-up",
+    "dhcp-renew", "dhcp-release", "dhcp-pre-release", "dhcp-internal",
+    "allow-recursive-routing", "session-name", "tls-exit", "x509-username-field",
+    "remote-cert-tls", "client-cert-not-required", "verify-client-cert",
+    "tls-crypt-v2-verify", "data-channel-offload", "ignore-unknown-option",
+    "keepalive-timeout", "connect-freq", "auth-gen-token", "reneg-sec",
+}
+# Options that are harmless but ignored, or that the helper overrides.
+OVPN_DROP = {
+    "dev", "dev-type", "verb", "machine-readable-output", "engine", "providers",
+    "tls-crypt-v2-verify", "mark", "bind-dev", "route-noexec", "user", "group",
+    "script-security", "up", "down", "down-pre", "up-restart", "up-delay",
+    "route-up", "route-pre-down", "ipchange", "tls-verify", "auth-user-pass-verify",
+    "client-connect", "client-disconnect", "learn-address", "log", "log-append",
+    "status", "status-version", "writepid", "daemon", "syslog", "management",
+    "management-hold", "management-query-passwords", "management-client-auth",
+    "management-client-user", "management-client-group", "management-signal",
+    "management-forget-disconnect", "management-up-down", "management-log-cache",
+    "management-query-proxy", "management-query-remote", "management-external-key",
+    "management-external-cert", "management-client", "suppress-timestamps",
+    "errors-to-stderr", "nice", "mlock", "ifconfig-noexec", "ifconfig-pool-persist",
+    "client-config-dir", "ccd-exclusive", "tmp-dir", "chroot", "cd", "plugin",
+    "askpass", "config", "setcon", "pkcs11-providers", "pkcs11-id",
+    "pkcs11-id-management", "pkcs11-pin-cache", "pkcs11-cert-private",
+    "cryptoapicert", "capath", "tls-export-cert", "genkey", "test-crypto",
+    "show-ciphers", "show-digests", "show-engines", "show-tls", "show-curves",
+    "show-groups", "mktun", "rmtun", "dev-node", "lladdr", "iproute", "service",
+    "replay-persist", "tls-crypt-v2-max-age", "x509-track", "memstats",
+    "client-crresponse", "server", "server-ipv6", "server-bridge", "mode",
+    "tls-server", "push", "client-to-client", "duplicate-cn",
+}
+OVPN_REJECT = {
+    "plugin", "config", "cd", "chroot", "askpass", "pkcs11-providers", "pkcs11-id",
+    "server", "server-ipv6", "server-bridge", "mode", "tls-server", "mktun", "rmtun",
+    "genkey", "test-crypto", "show-ciphers", "show-digests", "show-engines",
+    "show-tls", "show-curves", "show-groups", "iproute", "service", "capath",
+}
+
+
+def die(message, code=1, reason="", value=""):
+    write_status(state="error", detail=message, reason=reason, reason_value=value)
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
+
+
+class Cancelled(Exception):
+    pass
+
+
+ATTEMPT = ""
+
+
+def check_cancel():
+    if not ATTEMPT:
+        return
+    try:
+        if CANCEL_FILE.read_text().strip() == ATTEMPT:
+            raise Cancelled()
+    except OSError:
+        pass
+
+
+def pause(seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        check_cancel()
+        time.sleep(min(0.1, max(0, end - time.time())))
+
+
+def run(args, check=True, timeout=60):
+    try:
+        result = subprocess.run(args, check=False, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        if check:
+            raise RuntimeError(f"{args[0]} is not installed.") from None
+        return subprocess.CompletedProcess(args, 127, "", f"{args[0]} is not installed.")
+    except subprocess.TimeoutExpired:
+        if check:
+            raise RuntimeError(f"{args[0]} took too long to respond.") from None
+        return subprocess.CompletedProcess(args, 124, "", f"{args[0]} took too long to respond.")
+    if check and result.returncode != 0:
+        detail = (result.stderr or result.stdout or "command failed").strip()
+        raise RuntimeError(f"{args[0]}: {detail}")
+    return result
+
+
+def write_status(**fields):
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    with open(RUN / "status.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        current = read_status()
+        current.update(fields)
+        current["updated"] = int(time.time())
+        tmp = STATUS.with_suffix(f".{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(current))
+        os.chmod(tmp, 0o644)
+        tmp.replace(STATUS)
+
+
+def read_status():
+    if not STATUS.exists():
+        return {"state": "disconnected", "detail": "", "profile": "", "kind": "", "iface": "", "kill_switch": False}
+    try:
+        data = json.loads(STATUS.read_text())
+        if isinstance(data, dict):
+            return data
+        raise ValueError("bad status")
+    except (OSError, ValueError):
+        return {"state": "disconnected", "detail": "", "profile": "", "kind": "", "iface": "", "kill_switch": False}
+
+
+def caller_home():
+    uid = int(os.environ.get("PKEXEC_UID") or os.environ.get("SUDO_UID") or "0")
+    if uid <= 0:
+        die("Helper must be started through pkexec.")
+    return Path(pwd.getpwuid(uid).pw_dir), uid
+
+
+def read_user_file(path, limit=1_000_000):
+    """Read a file with the caller's permissions so root never reads files the caller cannot."""
+    _home, uid = caller_home()
+    account = pwd.getpwuid(uid)
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(read_fd)
+        code = 0
+        try:
+            os.setgroups(os.getgrouplist(account.pw_name, account.pw_gid))
+            os.setgid(account.pw_gid)
+            os.setuid(uid)
+            fd = os.open(str(path), os.O_RDONLY | os.O_NONBLOCK)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > limit:
+                raise OSError("not a regular file")
+            chunks = []
+            total = 0
+            while True:
+                chunk = os.read(fd, 65536)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > limit:
+                    raise OSError("file too large")
+                chunks.append(chunk)
+            data = memoryview(b"".join(chunks))
+            while data:
+                written = os.write(write_fd, data)
+                data = data[written:]
+        except BaseException:
+            code = 1
+        os._exit(code)
+    os.close(write_fd)
+    chunks = []
+    while True:
+        chunk = os.read(read_fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    os.close(read_fd)
+    _pid, status = os.waitpid(pid, 0)
+    if os.waitstatus_to_exitcode(status) != 0:
+        raise RuntimeError(f"Could not read {Path(path).name}.")
+    return b"".join(chunks)
+
+
+def config_roots(home):
+    return [
+        (home / ".config" / name).resolve()
+        for name in ("negroblip", "negrogate", "umbren-vpn")
+    ]
+
+
+def safe_config_file(path_text, label):
+    home, _uid = caller_home()
+    path = Path(path_text).resolve()
+    if not any(root in path.parents for root in config_roots(home)):
+        raise RuntimeError(f"{label} is outside the Negroblip config folder.")
+    return path
+
+
+def write_private(path, data):
+    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data if isinstance(data, bytes) else data.encode())
+
+
+def sanitize_wireguard(text):
+    lines = []
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.lower() in ("[interface]", "[peer]"):
+            lines.append(line)
+            continue
+        if "=" not in line:
+            die("WireGuard profile has an invalid line.")
+        key, value = (part.strip() for part in line.split("=", 1))
+        lowered = key.lower()
+        if lowered in ("preup", "postup", "predown", "postdown", "saveconfig"):
+            die(f"WireGuard option {key} is not allowed.")
+        if lowered not in WG_KEYS:
+            die(f"Unsupported WireGuard option {key}.")
+        if lowered in ("fwmark", "table"):
+            continue
+        if not re.fullmatch(r"[A-Za-z0-9+/=.:_,\[\] \t-]*", value):
+            die(f"WireGuard option {key} has an invalid value.")
+        lines.append(f"{key} = {value}")
+    return "\n".join(lines) + "\n"
+
+
+def ovpn_quote(value):
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def ovpn_tokens(line):
+    lexer = shlex.shlex(line, posix=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#;"
+    try:
+        return list(lexer)
+    except ValueError:
+        die("OpenVPN profile has an invalid line.")
+
+
+def sanitize_openvpn(text, base_dir, work_dir):
+    out = []
+    counter = 0
+    lines = iter(text.splitlines())
+    depth = 0
+
+    def stage_file(name, value):
+        nonlocal counter
+        source = Path(value)
+        if not source.is_absolute():
+            source = base_dir / source
+        counter += 1
+        target = work_dir / f"{name}-{counter}"
+        write_private(target, read_user_file(source))
+        return str(target)
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped[0] in "#;":
+            continue
+        tag = re.fullmatch(r"<(/?)([A-Za-z0-9_-]+)>", stripped)
+        if tag:
+            closing, name = tag.group(1), tag.group(2)
+            if name == "connection":
+                depth += -1 if closing else 1
+                if depth < 0 or depth > 1:
+                    die("OpenVPN profile has an invalid connection block.")
+                out.append(stripped)
+                continue
+            if closing or name not in OVPN_INLINE:
+                die(f"Unsupported OpenVPN block <{name}>.")
+            body = []
+            for inner in lines:
+                if inner.strip() == f"</{name}>":
+                    break
+                if inner.strip().startswith(f"</{name}>"):
+                    die(f"OpenVPN block <{name}> is malformed.")
+                body.append(inner)
+            else:
+                die(f"OpenVPN block <{name}> is not closed.")
+            out.append(f"<{name}>")
+            out.extend(body)
+            out.append(f"</{name}>")
+            continue
+        if stripped.startswith("<"):
+            die("OpenVPN profile has an invalid block.")
+        tokens = ovpn_tokens(stripped)
+        if not tokens:
+            continue
+        name = tokens[0][2:] if tokens[0].startswith("--") else tokens[0]
+        args = tokens[1:]
+        if name in OVPN_REJECT:
+            die(f"OpenVPN option {name} is not allowed.")
+        if name in OVPN_DROP or name.startswith("management"):
+            continue
+        if name not in OVPN_ALLOWED:
+            die(f"Unsupported OpenVPN option {name}.")
+        if name in ("setenv", "setenv-safe"):
+            if args and args[0] == "opt" and len(args) > 1:
+                name, args = args[1], args[2:]
+                if name in OVPN_REJECT:
+                    die(f"OpenVPN option {name} is not allowed.")
+                if name in OVPN_DROP or name not in OVPN_ALLOWED or name in ("setenv", "setenv-safe"):
+                    continue
+            elif args and args[0] in ("CLIENT_CERT", "CLIENT_KEY", "FORWARD_COMPATIBLE", "PUSH_PEER_INFO"):
+                pass
+            else:
+                continue
+        if name in OVPN_FILES and args and args[0] != "[inline]":
+            if not (name == "dh" and args[0] == "none"):
+                args = [stage_file(name, args[0]), *args[1:]]
+        if name in ("http-proxy", "socks-proxy"):
+            args = args[:2]
+        if name == "crl-verify" and len(args) > 1:
+            die("OpenVPN crl-verify directories are not supported.")
+        out.append(" ".join([name, *(ovpn_quote(arg) for arg in args)]))
+    if depth:
+        die("OpenVPN profile has an unclosed connection block.")
+    return "\n".join(out) + "\n"
+
+
+def safe_profile(path_text):
+    home, _uid = caller_home()
+    path = Path(path_text).resolve()
+    roots = [
+        (home / ".config" / "negroblip" / "profiles").resolve(),
+        (home / ".config" / "negrogate" / "profiles").resolve(),
+        (home / ".config" / "umbren-vpn" / "profiles").resolve(),
+    ]
+    if not any(root == path or root in path.parents for root in roots):
+        die("Profile path is outside the Negroblip profile folder.")
+    if not path.is_file():
+        die("Profile file was not found.")
+    if path.stat().st_size > 1_000_000:
+        die("Profile file is too large.")
+    return path
+
+
+def detect_kind(path):
+    try:
+        text = read_user_file(path).decode("utf-8", errors="replace")
+    except RuntimeError as exc:
+        die(str(exc))
+    if "\x00" in text:
+        die("Profile file contains invalid characters.")
+    if path.suffix.lower() == ".ovpn" or re.search(r"(?m)^\s*remote\s+", text):
+        return "openvpn", text
+    if "[Interface]" in text and "PrivateKey" in text:
+        return "wireguard", text
+    die("File is not an OpenVPN or WireGuard client profile.")
+
+
+def resolve_host(host):
+    host = host.strip().strip("[]")
+    found = []
+    try:
+        for family, _type, _proto, _canon, sockaddr in socket.getaddrinfo(host, None):
+            if family == socket.AF_INET:
+                found.append(sockaddr[0])
+            elif family == socket.AF_INET6:
+                found.append(sockaddr[0])
+    except (OSError, UnicodeError) as exc:
+        die(f"Could not resolve VPN server {host}: {exc}", reason="resolve", value=host)
+    if not found:
+        die(f"Could not resolve VPN server {host}.", reason="resolve", value=host)
+    return sorted(set(found))
+
+
+def endpoints_for(kind, text):
+    hosts = []
+    if kind == "openvpn":
+        hosts = list(dict.fromkeys(host for host, _port, _proto in openvpn_remotes(text)))
+    else:
+        for line in text.splitlines():
+            if line.strip().lower().startswith("endpoint"):
+                value = line.split("=", 1)[-1].strip()
+                host = value.rsplit(":", 1)[0]
+                hosts.append(host)
+    addresses = []
+    for host in hosts:
+        if len(hosts) > 1:
+            try:
+                socket.getaddrinfo(host.strip().strip("[]"), None)
+            except (OSError, UnicodeError):
+                continue
+        addresses.extend(resolve_host(host))
+    if hosts and not addresses:
+        resolve_host(hosts[0])
+    return addresses
+
+
+def save_routes():
+    data = {
+        "v4": run([IP, "-4", "route", "show", "default"], check=False).stdout,
+        "v6": run([IP, "-6", "route", "show", "default"], check=False).stdout,
+    }
+    ROUTES.write_text(json.dumps(data))
+    os.chmod(ROUTES, 0o600)
+
+
+def restore_bypass_table():
+    run([IP, "route", "flush", "table", TABLE], check=False)
+    run([IP, "-6", "route", "flush", "table", TABLE], check=False)
+    if not ROUTES.exists():
+        return
+    try:
+        data = json.loads(ROUTES.read_text())
+    except (OSError, ValueError):
+        return
+    for line in data.get("v4", "").splitlines():
+        if line.strip():
+            run([IP, "route", "replace"] + line.split() + ["table", TABLE], check=False)
+    for line in data.get("v6", "").splitlines():
+        if line.strip():
+            run([IP, "-6", "route", "replace"] + line.split() + ["table", TABLE], check=False)
+    run([IP, "rule", "del", "fwmark", MARK, "lookup", TABLE], check=False)
+    run([IP, "rule", "add", "fwmark", MARK, "lookup", TABLE, "priority", "90"], check=False)
+    run([IP, "-6", "rule", "del", "fwmark", MARK, "lookup", TABLE], check=False)
+    run([IP, "-6", "rule", "add", "fwmark", MARK, "lookup", TABLE, "priority", "90"], check=False)
+
+
+def clear_bypass_table():
+    run([IP, "rule", "del", "fwmark", MARK, "lookup", TABLE], check=False)
+    run([IP, "-6", "rule", "del", "fwmark", MARK, "lookup", TABLE], check=False)
+    run([IP, "route", "flush", "table", TABLE], check=False)
+    run([IP, "-6", "route", "flush", "table", TABLE], check=False)
+
+
+def iface_up(name):
+    result = run([IP, "link", "show", name], check=False)
+    return result.returncode == 0 and "UP" in result.stdout
+
+
+def wait_for_iface(name, timeout=20):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if iface_up(name):
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def profile_dns(text):
+    servers = []
+    for line in text.splitlines():
+        if line.strip().lower().startswith("dns"):
+            value = line.split("=", 1)[-1]
+            for part in value.split(","):
+                part = part.strip()
+                if not part:
+                    continue
+                try:
+                    servers.append(str(ipaddress.ip_address(part)))
+                except ValueError:
+                    continue
+    return servers
+
+
+def strip_dns(text):
+    lines = [line for line in text.splitlines() if not line.strip().lower().startswith("dns")]
+    return "\n".join(lines) + "\n"
+
+
+def resolvconf_path():
+    for path in ("/usr/bin/resolvconf", "/sbin/resolvconf", "/usr/sbin/resolvconf"):
+        if Path(path).exists():
+            return path
+    return ""
+
+
+def resolvconf_available():
+    return bool(resolvconf_path())
+
+
+def apply_dns(servers):
+    if not servers or resolvconf_available():
+        return
+    backup = RUN / "resolv.conf.bak"
+    resolv = Path("/etc/resolv.conf")
+    if not backup.exists() and resolv.exists():
+        backup.write_text(resolv.read_text())
+    resolv.write_text("# Negroblip\n" + "".join(f"nameserver {server}\n" for server in servers))
+
+
+def restore_dns():
+    backup = RUN / "resolv.conf.bak"
+    if backup.exists():
+        resolv = Path("/etc/resolv.conf")
+        try:
+            if resolv.read_text().startswith("# Negroblip"):
+                resolv.write_text(backup.read_text())
+        except OSError:
+            pass
+        backup.unlink(missing_ok=True)
+
+
+def stage(detail):
+    check_cancel()
+    write_status(state="connecting", detail=detail)
+
+
+def wg_values(text, key):
+    values = []
+    for line in text.splitlines():
+        if "=" in line and line.split("=", 1)[0].strip().lower() == key:
+            values.append(line.split("=", 1)[1].strip())
+    return values
+
+
+def wg_allowed(text):
+    networks = []
+    for value in wg_values(text, "allowedips"):
+        for part in value.split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(part, strict=False))
+            except ValueError:
+                die(f"Invalid WireGuard AllowedIPs entry {part}.")
+    return networks
+
+
+def start_wireguard(text):
+    target = RUN / f"{IFACE_WG}.conf"
+    # Bring the tunnel up without touching system routes or DNS until it is verified.
+    lines = []
+    for line in strip_dns(text).splitlines():
+        lines.append(line)
+        if line.strip().lower() == "[interface]":
+            lines.append("Table = off")
+    write_private(target, "\n".join(lines) + "\n")
+    run([WG_QUICK, "down", str(target)], check=False)
+    run([WG_QUICK, "up", str(target)])
+    if not wait_for_iface(IFACE_WG, 8):
+        die("WireGuard interface did not come up.", reason="wg_interface")
+    return IFACE_WG
+
+
+def promote_wireguard(text):
+    networks = wg_allowed(text)
+    defaults = [net for net in networks if net.prefixlen == 0]
+    if defaults:
+        run([WG, "set", IFACE_WG, "fwmark", WG_TABLE])
+    for net in networks:
+        family = "-6" if net.version == 6 else "-4"
+        if net.prefixlen == 0:
+            run([IP, family, "route", "replace", str(net), "dev", IFACE_WG, "table", WG_TABLE])
+            run([IP, family, "rule", "add", "not", "fwmark", WG_TABLE, "table", WG_TABLE, "priority", "32000"])
+            run([IP, family, "rule", "add", "table", "main", "suppress_prefixlength", "0", "priority", "31999"])
+            pf = "ip6" if net.version == 6 else "ip"
+            script = (
+                f"table {pf} negroblip_wg {{\n"
+                "  chain premangle { type filter hook prerouting priority -150; policy accept;\n"
+                "    meta l4proto udp meta mark set ct mark\n  }\n"
+                "  chain postmangle { type filter hook postrouting priority -150; policy accept;\n"
+                f"    meta l4proto udp meta mark {WG_TABLE} ct mark set meta mark\n  }}\n"
+                "}\n"
+            )
+            subprocess.run([NFT, "-f", "-"], input=script, text=True, capture_output=True)
+            if net.version == 4:
+                Path("/proc/sys/net/ipv4/conf/all/src_valid_mark").write_text("1")
+        else:
+            run([IP, family, "route", "replace", str(net), "dev", IFACE_WG])
+    servers = profile_dns(text)
+    if servers:
+        if resolvconf_available():
+            payload = "".join(f"nameserver {server}\n" for server in servers)
+            subprocess.run([resolvconf_path(), "-a", IFACE_WG, "-m", "0", "-x"], input=payload, text=True, capture_output=True)
+        else:
+            apply_dns(servers)
+
+
+def clear_wireguard_routes():
+    for family in ("-4", "-6"):
+        while run([IP, family, "rule", "del", "table", WG_TABLE], check=False).returncode == 0:
+            pass
+        while run([IP, family, "rule", "del", "priority", "31999"], check=False).returncode == 0:
+            pass
+        run([IP, family, "route", "flush", "table", WG_TABLE], check=False)
+    for pf in ("ip", "ip6"):
+        run([NFT, "delete", "table", pf, "negroblip_wg"], check=False)
+    if resolvconf_available():
+        run([resolvconf_path(), "-d", IFACE_WG, "-f"], check=False)
+
+
+def openvpn_supports_resolv():
+    for candidate in (
+        "/etc/openvpn/update-resolv-conf",
+        "/usr/lib/openvpn/update-resolv-conf",
+    ):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def openvpn_dir():
+    return RUN / "openvpn"
+
+
+def start_openvpn(config, auth_data):
+    log = RUN / "openvpn.log"
+    pidfile = RUN / "openvpn.pid"
+    if pidfile.exists():
+        stop_openvpn()
+    profile = openvpn_dir() / "client.ovpn"
+    write_private(profile, config)
+    auth_file = ""
+    if auth_data:
+        auth_path = openvpn_dir() / "auth"
+        write_private(auth_path, auth_data)
+        auth_file = str(auth_path)
+    cmd = [
+        OPENVPN,
+        "--config", str(profile),
+        "--dev", "ngate0",
+        "--dev-type", "tun",
+        "--daemon", "negroblip-openvpn",
+        "--writepid", str(pidfile),
+        "--log", str(log),
+        "--verb", "3",
+    ]
+    capture = f"{Path(__file__).resolve()} capture-env"
+    # Hold back routes and DNS until the tunnel has been verified.
+    cmd.extend(["--route-noexec", "--route-delay", "0", "--script-security", "2",
+                "--up", capture, "--route-up", capture, "--connect-retry-max", "2"])
+    if auth_file:
+        cmd.extend(["--auth-user-pass", str(auth_file), "--auth-nocache"])
+    log.unlink(missing_ok=True)
+    run(cmd)
+    deadline = time.time() + 35
+    while time.time() < deadline:
+        text = log.read_text(errors="replace") if log.exists() else ""
+        if "Initialization Sequence Completed" in text:
+            return "ngate0"
+        if "AUTH_FAILED" in text:
+            die("OpenVPN authentication failed. Check the username and password.", reason="ovpn_auth")
+        if "VERIFY ERROR" in text or "VERIFY X509NAME ERROR" in text:
+            die("OpenVPN could not verify the server certificate.", reason="ovpn_cert")
+        if "Exiting due to fatal error" in text or "All connections have been connect-retry-max" in text:
+            die("OpenVPN failed to connect. Check the profile and credentials.", reason="ovpn_failed")
+        pause(0.4)
+    text = log.read_text(errors="replace") if log.exists() else ""
+    if "TLS key negotiation failed" in text or "TLS Error" in text:
+        die("OpenVPN TLS negotiation failed. The server did not answer or the keys do not match.", reason="ovpn_tls")
+    die("OpenVPN timed out before the tunnel came up.", reason="ovpn_timeout")
+
+
+def capture_env():
+    keys = ("route_", "ifconfig_", "foreign_option_", "dns_", "trusted_ip")
+    data = openvpn_env()
+    data.update({key: value for key, value in os.environ.items() if key.startswith(keys)})
+    write_private(openvpn_dir() / "env.json", json.dumps(data))
+
+
+def openvpn_env():
+    try:
+        return json.loads((openvpn_dir() / "env.json").read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+
+def openvpn_options(config):
+    options = []
+    block = None
+    for line in config.splitlines():
+        stripped = line.strip()
+        if block:
+            if stripped == f"</{block}>":
+                block = None
+            continue
+        tag = re.fullmatch(r"<([A-Za-z0-9_-]+)>", stripped)
+        if tag and tag.group(1) != "connection":
+            block = tag.group(1)
+            continue
+        if stripped.startswith("<"):
+            options.append((stripped, []))
+            continue
+        tokens = ovpn_tokens(stripped)
+        if tokens:
+            name = tokens[0][2:] if tokens[0].startswith("--") else tokens[0]
+            options.append((name, tokens[1:]))
+    return options
+
+
+def openvpn_redirect(config):
+    redirect = None
+    for name, args in openvpn_options(config):
+        if name == "redirect-gateway":
+            redirect = args
+    log = RUN / "openvpn.log"
+    text = log.read_text(errors="replace") if log.exists() else ""
+    for match in re.finditer(r"PUSH_REPLY,([^']*)'", text):
+        for item in match.group(1).split(","):
+            parts = item.split()
+            if parts and parts[0] == "redirect-gateway":
+                redirect = parts[1:]
+    return redirect
+
+
+def openvpn_dns(env):
+    servers = []
+    for key in sorted(env):
+        value = env[key]
+        candidate = ""
+        if key.startswith("foreign_option_"):
+            parts = value.split()
+            if len(parts) >= 3 and parts[0] == "dhcp-option" and parts[1] in ("DNS", "DNS6"):
+                candidate = parts[2]
+        elif re.fullmatch(r"dns_server_\d+_address_\d+", key):
+            candidate = value
+        if candidate:
+            try:
+                servers.append(str(ipaddress.ip_address(candidate)))
+            except ValueError:
+                continue
+    return list(dict.fromkeys(servers))
+
+
+def openvpn_routes(env):
+    routes = []
+    index = 1
+    while f"route_network_{index}" in env:
+        try:
+            net = ipaddress.ip_network(f"{env[f'route_network_{index}']}/{env.get(f'route_netmask_{index}', '255.255.255.255')}", strict=False)
+            gateway = str(ipaddress.ip_address(env.get(f"route_gateway_{index}") or env.get("route_vpn_gateway")))
+            routes.append((net, gateway))
+        except (ValueError, TypeError):
+            pass
+        index += 1
+    index = 1
+    while f"route_ipv6_network_{index}" in env:
+        try:
+            net = ipaddress.ip_network(env[f"route_ipv6_network_{index}"], strict=False)
+            gateway = str(ipaddress.ip_address(env.get(f"route_ipv6_gateway_{index}") or env.get("ifconfig_ipv6_remote")))
+            routes.append((net, gateway))
+        except (ValueError, TypeError):
+            pass
+        index += 1
+    return routes
+
+
+def add_promoted(args):
+    run([IP, *args])
+    try:
+        saved = json.loads(PROMOTED.read_text())
+    except (OSError, json.JSONDecodeError):
+        saved = []
+    saved.append(args)
+    write_private(PROMOTED, json.dumps(saved))
+
+
+def clear_promoted():
+    try:
+        saved = json.loads(PROMOTED.read_text())
+    except (OSError, json.JSONDecodeError):
+        saved = []
+    for args in reversed(saved):
+        undo = ["del" if part in ("add", "replace") else part for part in args]
+        run([IP, *undo], check=False)
+    PROMOTED.unlink(missing_ok=True)
+
+
+def promote_openvpn(config, endpoints):
+    env = openvpn_env()
+    iface = "ngate0"
+    gateway = env.get("route_vpn_gateway") or env.get("ifconfig_remote") or ""
+    net_gateway = env.get("route_net_gateway") or ""
+    redirect = openvpn_redirect(config)
+    routes = openvpn_routes(env)
+    if redirect is not None or any(net.prefixlen <= 1 for net, _gw in routes):
+        for address in endpoints:
+            if ":" in address:
+                continue
+            current = run([IP, "-4", "route", "get", address], check=False).stdout.split()
+            if "dev" in current:
+                dev = current[current.index("dev") + 1]
+                via = ["via", current[current.index("via") + 1]] if "via" in current else []
+                if dev != iface:
+                    add_promoted(["-4", "route", "replace", f"{address}/32", *via, "dev", dev])
+    for net, via in routes:
+        family = "-6" if net.version == 6 else "-4"
+        if via == net_gateway:
+            continue
+        add_promoted([family, "route", "replace", str(net), "via", via, "dev", iface])
+    if redirect is not None and gateway:
+        gateway = str(ipaddress.ip_address(gateway))
+        for half in ("0.0.0.0/1", "128.0.0.0/1"):
+            add_promoted(["-4", "route", "replace", half, "via", gateway, "dev", iface])
+        if "ipv6" in redirect and env.get("ifconfig_ipv6_remote"):
+            gateway6 = str(ipaddress.ip_address(env["ifconfig_ipv6_remote"]))
+            for half in ("::/1", "8000::/1"):
+                add_promoted(["-6", "route", "replace", half, "via", gateway6, "dev", iface])
+    servers = openvpn_dns(env)
+    if servers:
+        if resolvconf_available():
+            payload = "".join(f"nameserver {server}\n" for server in servers)
+            subprocess.run([resolvconf_path(), "-a", iface], input=payload, text=True, capture_output=True)
+        else:
+            apply_dns(servers)
+
+
+def stop_openvpn():
+    pidfile = RUN / "openvpn.pid"
+    if pidfile.exists():
+        try:
+            pid = int(pidfile.read_text().strip())
+            os.kill(pid, signal.SIGTERM)
+        except (ValueError, ProcessLookupError, PermissionError):
+            pass
+        for _ in range(20):
+            if not pidfile.exists():
+                break
+            try:
+                os.kill(int(pidfile.read_text().strip()), 0)
+            except (ValueError, ProcessLookupError, FileNotFoundError):
+                break
+            time.sleep(0.2)
+        pidfile.unlink(missing_ok=True)
+    run([IP, "link", "delete", "ngate0"], check=False)
+    shutil.rmtree(openvpn_dir(), ignore_errors=True)
+
+
+def stop_wireguard():
+    target = RUN / f"{IFACE_WG}.conf"
+    if target.exists():
+        run([WG_QUICK, "down", str(target)], check=False)
+        target.unlink(missing_ok=True)
+    run([IP, "link", "delete", IFACE_WG], check=False)
+
+
+def nft_delete(table):
+    run([NFT, "delete", "table", "inet", table], check=False)
+
+
+def enable_kill_switch(endpoints, iface):
+    nft_delete("negroblip_ks")
+    endpoint_rules = []
+    for address in endpoints:
+        family = "ip6" if ":" in address else "ip"
+        endpoint_rules.append(f"{family} daddr {address} accept")
+    rules = "\n".join(f"    {rule}" for rule in endpoint_rules)
+    script = f"""
+table inet negroblip_ks {{
+  chain output {{
+    type filter hook output priority 0; policy drop;
+    oifname "lo" accept
+    ct state established,related accept
+    udp dport {{ 67, 68 }} accept
+    ip protocol icmp accept
+    ip6 nexthdr ipv6-icmp accept
+    oifname "{iface}" accept
+    oifname "ngate*" accept
+    oifname "nwarp0" accept
+    meta mark {MARK} accept
+{rules}
+  }}
+  chain input {{
+    type filter hook input priority 0; policy drop;
+    iifname "lo" accept
+    ct state established,related accept
+    udp sport {{ 67, 68 }} accept
+    iifname "{iface}" accept
+    iifname "ngate*" accept
+    iifname "nwarp0" accept
+  }}
+}}
+"""
+    result = subprocess.run([NFT, "-f", "-"], input=script, text=True, capture_output=True)
+    if result.returncode != 0:
+        die(f"Kill switch failed: {result.stderr.strip()}")
+
+
+def private_subnets(kind, text, iface, gateway):
+    """Private subnets of the tunnel, paired with the gateway allowed to reach us."""
+    try:
+        gw = ipaddress.ip_address(gateway) if gateway else None
+    except ValueError:
+        gw = None
+    allowed = wg_allowed(text) if kind == "wireguard" else []
+    env = openvpn_env() if kind == "openvpn" else {}
+    result = []
+    for address in iface_addresses(iface):
+        try:
+            interface = ipaddress.ip_interface(address)
+        except ValueError:
+            continue
+        ip = interface.ip
+        if ip.is_link_local or ip.is_loopback or not (ip.is_private or (ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"))):
+            continue
+        net = interface.network
+        host_bits = 32 if ip.version == 4 else 128
+        if net.prefixlen >= host_bits - 1:
+            covering = [n for n in allowed if n.version == ip.version and n.prefixlen > 0 and ip in n]
+            if covering:
+                net = max(covering, key=lambda n: n.prefixlen)
+            else:
+                net = ipaddress.ip_network(f"{ip}/{24 if ip.version == 4 else 64}", strict=False)
+        peer = gw if gw is not None and gw.version == ip.version else None
+        if peer is None and ip.version == 6 and env.get("ifconfig_ipv6_remote"):
+            try:
+                peer = ipaddress.ip_address(env["ifconfig_ipv6_remote"])
+            except ValueError:
+                peer = None
+        if peer is None and kind == "wireguard":
+            for server in profile_dns(text):
+                candidate = ipaddress.ip_address(server)
+                if candidate.version == ip.version and candidate in net:
+                    peer = candidate
+                    break
+        if peer is None:
+            peer = net.network_address + 1
+            if peer == ip:
+                continue
+        if peer.version == ip.version and peer not in net and ip.version == 4:
+            # Gateway sits outside the inferred subnet; widen to include it when close.
+            for bits in range(net.prefixlen - 1, 15, -1):
+                wider = ipaddress.ip_network(f"{ip}/{bits}", strict=False)
+                if peer in wider:
+                    net = wider
+                    break
+        result.append((str(net), str(peer)))
+    return result
+
+
+def enable_isolation(iface, subnets, fatal=True):
+    nft_delete("negroblip_iso")
+    rules = []
+    for subnet, gateway in subnets or []:
+        net = ipaddress.ip_network(subnet, strict=False)
+        gw = ipaddress.ip_address(gateway)
+        family = "ip6" if net.version == 6 else "ip"
+        rules.append(f'    iifname "{iface}" {family} saddr {net} {family} saddr != {gw} drop')
+    if not rules:
+        return False
+    script = (
+        "table inet negroblip_iso {\n"
+        "  chain input {\n"
+        "    type filter hook input priority -10; policy accept;\n"
+        + "\n".join(rules) + "\n"
+        "  }\n"
+        "}\n"
+    )
+    result = subprocess.run([NFT, "-f", "-"], input=script, text=True, capture_output=True)
+    if result.returncode != 0:
+        message = f"Subnet isolation failed: {result.stderr.strip()}"
+        if fatal:
+            die(message)
+        print(message, file=sys.stderr)
+        raise SystemExit(1)
+    return True
+
+
+def disable_isolation():
+    nft_delete("negroblip_iso")
+
+
+def disable_kill_switch():
+    nft_delete("negroblip_ks")
+
+
+def ensure_cgroup():
+    CGROUP.mkdir(exist_ok=True)
+
+
+SPLIT_HOMES = RUN / "split-homes.json"
+
+
+def split_homes():
+    try:
+        data = json.loads(SPLIT_HOMES.read_text())
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def move_pid(pid, homes=None):
+    try:
+        if homes is not None and str(pid) not in homes:
+            for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+                if line.startswith("0::"):
+                    homes[str(pid)] = line[3:]
+        (CGROUP / "cgroup.procs").write_text(str(pid))
+    except OSError:
+        pass
+
+
+def pids_for_binaries(binaries):
+    wanted = {os.path.realpath(item) for item in binaries if isinstance(item, str) and item}
+    _home, uid = caller_home()
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != uid:
+                continue
+            exe = os.path.realpath(entry / "exe")
+        except OSError:
+            continue
+        if exe in wanted:
+            found.append(int(entry.name))
+    return found
+
+
+def release_cgroup(keep=()):
+    homes = split_homes()
+    try:
+        members = (CGROUP / "cgroup.procs").read_text().split()
+    except OSError:
+        members = []
+    for pid in members:
+        if int(pid) in keep:
+            continue
+        home = homes.pop(pid, "")
+        if not home.startswith("/") or ".." in home or home.startswith("/negroblip-direct"):
+            home = "/"
+        for target in (home, "/"):
+            try:
+                Path(f"/sys/fs/cgroup{target.rstrip('/')}/cgroup.procs").write_text(pid)
+                break
+            except OSError:
+                continue
+    homes = {pid: home for pid, home in homes.items() if pid.isdigit() and int(pid) in keep}
+    if homes:
+        write_private(SPLIT_HOMES, json.dumps(homes))
+    else:
+        SPLIT_HOMES.unlink(missing_ok=True)
+    return homes
+
+
+def apply_split(split_path, refresh=False):
+    if not split_path or not Path(split_path).is_file():
+        clear_split()
+        return
+    split_path = safe_config_file(split_path, "Split tunnel file")
+    data = json.loads(read_user_file(split_path))
+    if not isinstance(data, dict) or not data.get("enabled"):
+        clear_split()
+        return
+    ensure_cgroup()
+    bypass = data.get("bypass") if isinstance(data.get("bypass"), list) else []
+    pids = set(pids_for_binaries(bypass))
+    homes = release_cgroup(pids)
+    for pid in pids:
+        move_pid(pid, homes)
+    if homes:
+        write_private(SPLIT_HOMES, json.dumps(homes))
+    if refresh and run([NFT, "list", "table", "inet", "negroblip_split"], check=False).returncode == 0:
+        return
+    restore_bypass_table()
+    nft_delete("negroblip_split")
+    script = f"""
+table inet negroblip_split {{
+  chain output {{
+    type route hook output priority -150; policy accept;
+    socket cgroupv2 level 1 "negroblip-direct" meta mark set {MARK}
+  }}
+}}
+"""
+    result = subprocess.run([NFT, "-f", "-"], input=script, text=True, capture_output=True)
+    if result.returncode != 0:
+        die(f"Split tunnel failed: {result.stderr.strip()}")
+
+
+def clear_split():
+    nft_delete("negroblip_split")
+    clear_bypass_table()
+    release_cgroup()
+
+
+def stop_watcher():
+    pidfile = RUN / "watch.pid"
+    if not pidfile.exists():
+        return
+    try:
+        pid = int(pidfile.read_text().strip())
+        if pid != os.getpid() and b"helper" in Path(f"/proc/{pid}/cmdline").read_bytes():
+            os.kill(pid, signal.SIGTERM)
+    except (OSError, ValueError):
+        pass
+    pidfile.unlink(missing_ok=True)
+
+
+def iface_counter(iface, name):
+    path = Path("/sys/class/net") / iface / "statistics" / name
+    try:
+        return int(path.read_text().strip())
+    except (OSError, ValueError):
+        return 0
+
+
+def iface_addresses(iface):
+    result = run([IP, "-br", "addr", "show", "dev", iface], check=False)
+    parts = result.stdout.split()
+    return parts[2:] if len(parts) > 2 else []
+
+
+def wireguard_handshake(iface):
+    result = run([WG, "show", iface, "latest-handshakes"], check=False)
+    latest = 0
+    endpoint = ""
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 2:
+            try:
+                latest = max(latest, int(fields[1]))
+            except ValueError:
+                pass
+    endpoints = run([WG, "show", iface, "endpoints"], check=False)
+    for line in endpoints.stdout.splitlines():
+        fields = line.split()
+        if len(fields) >= 2 and fields[1] != "(none)":
+            endpoint = fields[1]
+            break
+    return latest, endpoint
+
+
+def publish_tunnel_stats(status):
+    iface = status.get("iface") or ""
+    if not iface:
+        return
+    fields = {
+        "rx_bytes": iface_counter(iface, "rx_bytes"),
+        "tx_bytes": iface_counter(iface, "tx_bytes"),
+        "addresses": iface_addresses(iface),
+    }
+    if status.get("kind") == "wireguard":
+        handshake, endpoint = wireguard_handshake(iface)
+        fields["handshake"] = handshake
+        if endpoint:
+            fields["endpoint"] = endpoint
+    elif status.get("endpoints"):
+        fields["endpoint"] = status["endpoints"][0]
+    if read_status().get("state") in ("connected", "blocked", "connecting"):
+        write_status(**fields)
+
+
+def sample_latency(status):
+    iface = status.get("iface") or ""
+    latency = dict(status.get("latency") or {})
+    gateway = status.get("gateway") or ""
+    wan = status.get("wan_target") or ""
+    samples = {
+        "gateway": ping_ms(gateway, "" if status.get("gateway_outside") else iface) if gateway else None,
+        "wan": ping_ms(wan, iface) if wan else None,
+    }
+    for name, value in samples.items():
+        latency[name] = value
+        if value is not None:
+            latency[f"{name}_sum"] = round(float(latency.get(f"{name}_sum") or 0) + value, 3)
+            latency[f"{name}_count"] = int(latency.get(f"{name}_count") or 0) + 1
+    latency["sampled_at"] = int(time.time())
+    if read_status().get("state") == "connected":
+        write_status(latency=latency)
+
+
+def watch_loop():
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    (RUN / "watch.pid").write_text(str(os.getpid()))
+    ticks = 0
+    while True:
+        status = read_status()
+        if status.get("state") not in ("connected", "blocked"):
+            break
+        iface = status.get("iface") or ""
+        split_path = status.get("split_path") or ""
+        if split_path and ticks % 3 == 0:
+            try:
+                apply_split(split_path, refresh=True)
+            except (Exception, SystemExit):
+                pass
+        if iface and not iface_up(iface):
+            time.sleep(1)
+            if iface_up(iface):
+                continue
+            disable_isolation()
+            warp_down()
+            if status.get("kill_switch"):
+                write_status(state="blocked", detail="Tunnel dropped. Kill switch is blocking traffic.")
+            else:
+                disconnect()
+                write_status(detail="Tunnel dropped. Your normal connection was restored.")
+            break
+        try:
+            publish_tunnel_stats(status)
+        except Exception:
+            pass
+        if status.get("state") == "connected" and ticks % 3 == 0:
+            try:
+                sample_latency(status)
+            except Exception:
+                pass
+        ticks += 1
+        time.sleep(1)
+
+
+def has_route(address):
+    family = "-6" if ":" in address else "-4"
+    return run([IP, family, "route", "get", address], check=False).returncode == 0
+
+
+def openvpn_remotes(text):
+    default_port, default_proto = "1194", "udp"
+    remotes = []
+    proxies = []
+    block = None
+    current = {}
+    for name, args in openvpn_options(text):
+        if name == "<connection>":
+            block = {}
+            continue
+        if name == "</connection>":
+            if block and "host" in block:
+                remotes.append(block)
+            block = None
+            continue
+        target = block if block is not None else current
+        if name in ("port", "rport") and args:
+            if block is None:
+                default_port = args[0]
+            else:
+                block["port"] = args[0]
+        elif name == "proto" and args:
+            if block is None:
+                default_proto = args[0]
+            else:
+                block["proto"] = args[0]
+        elif name == "remote" and args:
+            entry = {"host": args[0]}
+            if len(args) > 1:
+                entry["port"] = args[1]
+            if len(args) > 2:
+                entry["proto"] = args[2]
+            if block is None:
+                remotes.append(entry)
+            else:
+                target.update(entry)
+        elif name in ("http-proxy", "socks-proxy") and args:
+            port = args[1] if len(args) > 1 else ("1080" if name == "socks-proxy" else "80")
+            proxies.append({"host": args[0], "port": port, "proto": "tcp"})
+    result = []
+    for entry in proxies or remotes:
+        port = entry.get("port", default_port)
+        if not str(port).isdigit():
+            try:
+                port = socket.getservbyname(port)
+            except OSError:
+                die(f"Invalid OpenVPN port {port}.")
+        result.append((entry["host"], int(port), entry.get("proto", default_proto)))
+    return result
+
+
+def probe_remote(host, port, proto):
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP if proto.startswith("tcp") else socket.IPPROTO_UDP)
+    except (OSError, UnicodeError):
+        return f"could not resolve {host}"
+    error = f"no route to {host}"
+    for family, socktype, _p, _c, sockaddr in infos:
+        if not has_route(sockaddr[0]):
+            continue
+        sock = socket.socket(family, socktype)
+        try:
+            if socktype == socket.SOCK_STREAM:
+                sock.settimeout(4)
+                sock.connect(sockaddr)
+                return ""
+            sock.settimeout(1.5)
+            sock.connect(sockaddr)
+            # OpenVPN P_CONTROL_HARD_RESET_CLIENT_V2; servers may ignore it, but a closed port answers.
+            sock.send(bytes([0x38]) + os.urandom(8) + bytes(5))
+            try:
+                sock.recv(2048)
+            except socket.timeout:
+                pass
+            return ""
+        except ConnectionRefusedError:
+            error = f"{host}:{port} refused the connection"
+        except socket.timeout:
+            error = f"{host}:{port} timed out"
+        except OSError as exc:
+            error = f"{host}:{port} unreachable ({exc.strerror or exc})"
+        finally:
+            sock.close()
+    return error
+
+
+def screen_profile(kind, text):
+    if kind == "openvpn":
+        remotes = openvpn_remotes(text)
+        if not remotes:
+            die("OpenVPN profile has no remote server.")
+        errors = []
+        for host, port, proto in remotes[:4]:
+            stage(f"Checking {host}:{port} ({'TCP' if proto.startswith('tcp') else 'UDP'})")
+            error = probe_remote(host, port, proto)
+            if not error:
+                return
+            errors.append(error)
+        die("OpenVPN server check failed: " + "; ".join(errors), reason="ovpn_screen", value="; ".join(errors))
+    endpoints = wg_values(text, "endpoint")
+    if not endpoints:
+        die("WireGuard profile has no Endpoint.")
+    for endpoint in endpoints:
+        host, _sep, port = endpoint.rpartition(":")
+        if not port.isdigit():
+            die(f"Invalid WireGuard Endpoint {endpoint}.")
+        stage(f"Checking {endpoint}")
+        if not any(has_route(address) for address in resolve_host(host)):
+            die(f"No network route to WireGuard server {host}.", reason="no_route", value=host)
+
+
+def iface_families(iface):
+    families = set()
+    for address in iface_addresses(iface):
+        try:
+            ip = ipaddress.ip_interface(address).ip
+        except ValueError:
+            continue
+        if not ip.is_link_local:
+            families.add(ip.version)
+    return families
+
+
+def setup_probe_routes(iface):
+    for family, default in (("-4", "0.0.0.0/0"), ("-6", "::/0")):
+        run([IP, family, "route", "replace", default, "dev", iface, "table", PROBE_TABLE], check=False)
+        run([IP, family, "rule", "add", "oif", iface, "table", PROBE_TABLE, "priority", "80"], check=False)
+
+
+def clear_probe_routes():
+    for family in ("-4", "-6"):
+        while run([IP, family, "rule", "del", "table", PROBE_TABLE], check=False).returncode == 0:
+            pass
+        run([IP, family, "route", "flush", "table", PROBE_TABLE], check=False)
+
+
+def tunnel_socket(iface, address, kind):
+    family = socket.AF_INET6 if ":" in address else socket.AF_INET
+    sock = socket.socket(family, kind)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, iface.encode() + b"\0")
+    return sock
+
+
+def tunnel_tcp(iface, address, port, timeout=3):
+    sock = tunnel_socket(iface, address, socket.SOCK_STREAM)
+    try:
+        sock.settimeout(timeout)
+        sock.connect((address, port))
+        return True
+    except OSError:
+        return False
+    finally:
+        sock.close()
+
+
+def tunnel_nudge(iface, address):
+    sock = tunnel_socket(iface, address, socket.SOCK_DGRAM)
+    try:
+        sock.sendto(b"\0", (address, 9))
+    except OSError:
+        pass
+    finally:
+        sock.close()
+
+
+def ping_ms(host, iface=""):
+    if not host:
+        return None
+    cmd = [PING, "-n", "-c", "1", "-W", "1"]
+    if iface:
+        cmd += ["-I", iface]
+    try:
+        result = subprocess.run(cmd + [host], check=False, capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    for token in result.stdout.split():
+        if token.startswith("time="):
+            try:
+                return float(token.split("=", 1)[1])
+            except ValueError:
+                return None
+    return None
+
+
+def tunnel_gateway(kind, text, iface):
+    if kind == "openvpn":
+        env = openvpn_env()
+        return env.get("route_vpn_gateway") or env.get("ifconfig_remote") or ""
+    allowed = wg_allowed(text)
+    for server in profile_dns(text):
+        ip = ipaddress.ip_address(server)
+        if ip.is_private and any(ip in net for net in allowed):
+            return server
+    for address in iface_addresses(iface):
+        try:
+            interface = ipaddress.ip_interface(address)
+        except ValueError:
+            continue
+        if interface.version == 4:
+            network = ipaddress.ip_network(f"{interface.ip}/24", strict=False)
+            candidate = network.network_address + 1
+            if candidate != interface.ip and any(candidate in net for net in allowed):
+                return str(candidate)
+    return ""
+
+
+def full_tunnel(kind, text):
+    if kind == "wireguard":
+        return any(net.prefixlen == 0 for net in wg_allowed(text))
+    if openvpn_redirect(text) is not None:
+        return True
+    return any(net.prefixlen <= 1 for net, _gw in openvpn_routes(openvpn_env()))
+
+
+def verify_tunnel(kind, text, iface, wan_check):
+    setup_probe_routes(iface)
+    gateway = tunnel_gateway(kind, text, iface)
+    families = iface_families(iface)
+    targets = list(WAN_TARGETS if 4 in families else ()) + list(WAN_TARGETS6 if 6 in families else ())
+    if kind == "wireguard":
+        stage("Waiting for WireGuard handshake")
+        allowed = wg_allowed(text)
+        nudge = gateway
+        if not nudge:
+            for address, _port in targets:
+                if any(ipaddress.ip_address(address) in net for net in allowed):
+                    nudge = address
+                    break
+        if not nudge and allowed:
+            net = allowed[0]
+            nudge = str(net.network_address + 1 if net.num_addresses > 1 else net.network_address)
+        deadline = time.time() + 12
+        while True:
+            if wireguard_handshake(iface)[0]:
+                break
+            if time.time() > deadline:
+                die("WireGuard handshake failed. The server did not respond to this config.", reason="wg_handshake")
+            if nudge:
+                tunnel_nudge(iface, nudge)
+            pause(0.5)
+    elif not iface_up(iface):
+        die("OpenVPN tunnel interface is not up.", reason="ovpn_interface")
+    if not wan_check:
+        return gateway
+    if not full_tunnel(kind, text):
+        stage("Checking tunnel gateway")
+        if gateway and ping_ms(gateway, iface) is None and ping_ms(gateway, iface) is None:
+            die(f"The tunnel came up, but its gateway {gateway} did not respond.", reason="gateway", value=gateway)
+        return gateway
+    stage("Checking internet access through the tunnel")
+    if kind == "wireguard":
+        allowed = wg_allowed(text)
+        targets = [t for t in targets if any(ipaddress.ip_address(t[0]) in net for net in allowed)]
+    for _attempt in range(2):
+        for address, port in targets:
+            check_cancel()
+            if ping_ms(address, iface) is not None or tunnel_tcp(iface, address, port):
+                return gateway
+    die("The tunnel came up, but internet access through it failed. Your normal connection was kept.", reason="wan")
+
+
+def disconnect():
+    stop_watcher()
+    if WARP_STATE.exists() or Path(f"/sys/class/net/{WARP_IFACE}").exists():
+        warp_down()
+    WARP_ERROR.unlink(missing_ok=True)
+    restore_dns()
+    clear_probe_routes()
+    clear_promoted()
+    clear_wireguard_routes()
+    status = read_status()
+    if status.get("kind") == "wireguard":
+        stop_wireguard()
+    else:
+        stop_openvpn()
+        stop_wireguard()
+    clear_split()
+    disable_kill_switch()
+    disable_isolation()
+    write_status(state="disconnected", detail="", profile="", kind="", iface="", kill_switch=False, split_path="",
+                 reason="", reason_value="", isolate=False, subnets=[])
+
+
+def connect(profile_text, kill_switch, split_path, auth_file, wan_check=True, isolate=False):
+    if read_status().get("state") in ("connected", "blocked", "connecting"):
+        disconnect()
+    profile = safe_profile(profile_text)
+    kind, text = detect_kind(profile)
+    if kind == "wireguard":
+        text = sanitize_wireguard(text)
+    endpoints = endpoints_for(kind, text)
+    auth_data = b""
+    if auth_file:
+        try:
+            auth_data = read_user_file(auth_file, 4096)
+        except RuntimeError as exc:
+            die(str(exc))
+    disconnect()
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    write_status(state="connecting", detail="Starting tunnel", profile=profile.name, kind=kind, kill_switch=False,
+                 latency={})
+    save_routes()
+    try:
+        screen_profile(kind, text)
+        stage("Starting tunnel")
+        if kind == "wireguard":
+            config = text
+            iface = start_wireguard(config)
+        else:
+            work_dir = openvpn_dir()
+            shutil.rmtree(work_dir, ignore_errors=True)
+            work_dir.mkdir(mode=0o700)
+            config = sanitize_openvpn(text, profile.parent, work_dir)
+            iface = start_openvpn(config, auth_data)
+        gateway = verify_tunnel(kind, config, iface, wan_check)
+        subnets = private_subnets(kind, config, iface, gateway)
+        isolated = enable_isolation(iface, subnets) if isolate else False
+        gateway_outside = False
+        if not gateway or (ping_ms(gateway, iface) is None and ping_ms(gateway, iface) is None):
+            if endpoints:
+                gateway, gateway_outside = endpoints[0], True
+        stage("Enabling tunnel routing")
+        if kind == "wireguard":
+            promote_wireguard(config)
+        else:
+            promote_openvpn(config, endpoints)
+        if kill_switch:
+            enable_kill_switch(endpoints, iface)
+        if split_path:
+            apply_split(split_path)
+        write_status(
+            state="connected",
+            detail="Connected",
+            profile=profile.name,
+            kind=kind,
+            iface=iface,
+            kill_switch=bool(kill_switch),
+            isolate=isolated,
+            subnets=subnets,
+            split_path=split_path or "",
+            endpoints=endpoints,
+            connected_at=int(time.time()),
+            handshake=0,
+            rx_bytes=0,
+            tx_bytes=0,
+            addresses=[],
+            endpoint=endpoints[0] if endpoints else "",
+            gateway=gateway,
+            gateway_outside=gateway_outside,
+            wan_target="1.1.1.1" if full_tunnel(kind, config) else "",
+            latency={"gateway_sum": 0.0, "gateway_count": 0, "wan_sum": 0.0, "wan_count": 0},
+        )
+        publish_tunnel_stats(read_status())
+        check_cancel()
+    except Cancelled:
+        disconnect()
+        CANCEL_FILE.unlink(missing_ok=True)
+        write_status(detail="Connection attempt cancelled.", reason="cancelled")
+        print("Connection attempt cancelled.", file=sys.stderr)
+        raise SystemExit(3)
+    except SystemExit:
+        failed = read_status()
+        detail = failed.get("detail") or "Connection failed."
+        disconnect()
+        die(detail, reason=failed.get("reason") or "", value=failed.get("reason_value") or "")
+    except Exception as exc:
+        disconnect()
+        die(str(exc))
+    if os.fork() == 0:
+        os.setsid()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+        os.closerange(3, 1024)
+        watch_loop()
+        os._exit(0)
+
+
+def warp_note(message):
+    write_private(WARP_ERROR, message)
+    os.chmod(WARP_ERROR, 0o644)
+
+
+def warp_error(message):
+    warp_down()
+    warp_note(message)
+    print(message, file=sys.stderr)
+    raise SystemExit(1)
+
+
+def warp_rules(owner):
+    status = read_status()
+    skip4, skip6 = [], []
+    for address in (status.get("endpoints") or []) if status.get("state") == "connected" else []:
+        try:
+            ip = ipaddress.ip_address(address)
+        except ValueError:
+            continue
+        (skip6 if ip.version == 6 else skip4).append(str(ip))
+    skips = ""
+    base = status.get("iface") or IFACE_WG
+    if 6 not in iface_families(WARP_IFACE):
+        skips += "    meta nfproto ipv6 return\n"
+    if skip4:
+        skips += f"    ip daddr {{ {', '.join(sorted(set(skip4)))} }} return\n"
+    if skip6:
+        skips += f"    ip6 daddr {{ {', '.join(sorted(set(skip6)))} }} return\n"
+    return f"""
+table inet negroblip_warp {{
+  set ports {{ type inet_service; flags interval; elements = {{ {WARP_PORTS} }} }}
+  chain warp_mark {{
+    type route hook output priority -140; policy accept;
+    meta mark != 0 return
+    ct mark {WARP_MARK} meta mark set {WARP_MARK} return
+    ct state != new return
+    oifname != "{base}" return
+    fib daddr type local return
+    ip daddr {{ 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, 224.0.0.0/4, 255.255.255.255 }} return
+    ip6 daddr {{ fc00::/7, fe80::/10, ff00::/8 }} return
+{skips}    tcp dport @ports ct mark set {WARP_MARK} meta mark set {WARP_MARK}
+    udp dport @ports ct mark set {WARP_MARK} meta mark set {WARP_MARK}
+  }}
+  chain warp_nat {{
+    type nat hook postrouting priority 100; policy accept;
+    oifname "{WARP_IFACE}" meta mark {WARP_MARK} masquerade
+  }}
+  chain clamp {{
+    type filter hook postrouting priority 0; policy accept;
+    oifname "{WARP_IFACE}" tcp flags syn tcp option maxseg size set rt mtu
+  }}
+}}
+"""
+
+
+def warp_apply(owner):
+    nft_delete("negroblip_warp")
+    result = subprocess.run([NFT, "-f", "-"], input=warp_rules(owner), text=True, capture_output=True)
+    if result.returncode != 0:
+        raise RuntimeError(result.stderr.strip())
+
+
+def warp_down():
+    try:
+        state = json.loads(WARP_STATE.read_text())
+    except (OSError, json.JSONDecodeError):
+        state = {}
+    WARP_STATE.unlink(missing_ok=True)
+    watcher = state.get("watcher")
+    if watcher and watcher != os.getpid():
+        try:
+            if b"negroblip-helper" in Path(f"/proc/{int(watcher)}/cmdline").read_bytes():
+                os.kill(int(watcher), signal.SIGTERM)
+        except (OSError, ValueError):
+            pass
+    nft_delete("negroblip_warp")
+    for family in ("-4", "-6"):
+        while run([IP, family, "rule", "del", "lookup", WARP_TABLE], check=False).returncode == 0:
+            pass
+        run([IP, family, "route", "flush", "table", WARP_TABLE], check=False)
+    target = RUN / f"{WARP_IFACE}.conf"
+    if target.exists():
+        run([WG_QUICK, "down", str(target)], check=False)
+        target.unlink(missing_ok=True)
+    run([IP, "link", "delete", WARP_IFACE], check=False)
+
+
+def process_start(pid):
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def route_dev(address, mark=""):
+    family = "-6" if ":" in address else "-4"
+    args = [IP, "-o", family, "route", "get", address] + (["mark", mark] if mark else [])
+    parts = run(args, check=False).stdout.split()
+    return parts[parts.index("dev") + 1] if "dev" in parts else ""
+
+
+def warp_alive():
+    for address, port in WAN_TARGETS:
+        if ping_ms(address, WARP_IFACE) is not None:
+            return True
+        try:
+            if tunnel_tcp(WARP_IFACE, address, port, timeout=2):
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def warp_handshake(timeout):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if wireguard_handshake(WARP_IFACE)[0]:
+            return True
+        if read_status().get("state") != "connected":
+            warp_error("The VPN disconnected before WARP started.")
+        tunnel_nudge(WARP_IFACE, "1.1.1.1")
+        time.sleep(0.4)
+    return False
+
+
+def warp_up(config_text, owner_text):
+    _home, uid = caller_home()
+    before = read_status()
+    if before.get("state") != "connected":
+        warp_error("Connect to a server before using WARP routing.")
+    if not owner_text.isdigit():
+        warp_error("Invalid owner process.")
+    owner = int(owner_text)
+    try:
+        if os.stat(f"/proc/{owner}").st_uid != uid:
+            warp_error("Owner process belongs to another user.")
+    except OSError:
+        warp_error("Owner process is not running.")
+    started = process_start(owner)
+    try:
+        path = safe_config_file(config_text, "WARP config")
+        text = read_user_file(path, 64_000).decode("utf-8", errors="replace")
+    except RuntimeError as exc:
+        warp_error(str(exc))
+    warp_down()
+    WARP_ERROR.unlink(missing_ok=True)
+    try:
+        config = strip_dns(sanitize_wireguard(text))
+    except SystemExit:
+        write_status(**{k: v for k, v in before.items() if k != "updated"})
+        warp_error("WARP config is invalid.")
+    try:
+        _warp_start(config, owner, started, before)
+    except Exception as exc:
+        warp_error(f"WARP routing failed: {exc}")
+
+
+def _warp_start(config, owner, started, before):
+    base = before.get("iface") or IFACE_WG
+    session = before.get("connected_at")
+    endpoints = wg_values(config, "endpoint")
+    peers = wg_values(config, "publickey")
+    if len(endpoints) != 1 or len(peers) != 1:
+        warp_error("WARP config is invalid.")
+    host, _sep, port = endpoints[0].rpartition(":")
+    host = host.strip("[]")
+    try:
+        infos = socket.getaddrinfo(host, int(port), proto=socket.IPPROTO_UDP)
+    except (OSError, ValueError, UnicodeError):
+        warp_error(f"Could not resolve WARP server {host}.")
+    addresses = [info[4][0] for info in infos]
+    addresses.sort(key=lambda a: ":" in a)
+    address = next((a for a in addresses if route_dev(a, WARP_TABLE) == base), "")
+    if not address:
+        warp_error("WARP can only run when the VPN routes internet traffic.")
+    target_host = f"[{address}]" if ":" in address else address
+
+    ipv6 = Path("/proc/sys/net/ipv6/conf/default/disable_ipv6")
+    has6 = ipv6.exists() and ipv6.read_text().strip() == "0"
+    lines = []
+    for line in config.splitlines():
+        key = line.split("=", 1)[0].strip().lower()
+        if key in ("mtu", "listenport"):
+            continue
+        if key == "endpoint":
+            line = f"Endpoint = {target_host}:{port}"
+        if not has6 and key in ("address", "allowedips"):
+            name, value = line.split("=", 1)
+            kept = [v.strip() for v in value.split(",") if ":" not in v]
+            line = f"{name.strip()} = {', '.join(kept)}"
+        lines.append(line)
+        if line.strip().lower() == "[interface]":
+            lines += ["Table = off", f"FwMark = {WARP_TABLE}", "MTU = 1280"]
+    target = RUN / f"{WARP_IFACE}.conf"
+    write_private(target, "\n".join(lines) + "\n")
+    result = run([WG_QUICK, "up", str(target)], check=False)
+    if result.returncode != 0 or not wait_for_iface(WARP_IFACE, 8):
+        warp_error(f"WARP tunnel did not start: {result.stderr.strip()}")
+    families = [("-4", "0.0.0.0/0")] + ([("-6", "::/0")] if 6 in iface_families(WARP_IFACE) else [])
+    for family, default in families:
+        run([IP, family, "route", "replace", default, "dev", WARP_IFACE, "table", WARP_TABLE])
+        run([IP, family, "rule", "add", "oif", WARP_IFACE, "lookup", WARP_TABLE, "priority", "99"])
+    if not warp_handshake(8):
+        for alt in ("500", "4500", "1701", "2408"):
+            if alt == port:
+                continue
+            run([WG, "set", WARP_IFACE, "peer", peers[0], "endpoint", f"{target_host}:{alt}"], check=False)
+            if warp_handshake(5):
+                break
+        else:
+            warp_error("WARP handshake timed out.")
+    try:
+        Path(f"/proc/sys/net/ipv4/conf/{WARP_IFACE}/rp_filter").write_text("2")
+        Path("/proc/sys/net/ipv4/conf/all/src_valid_mark").write_text("1")
+    except OSError:
+        pass
+    if not warp_alive() and not warp_alive():
+        warp_error("WARP connected, but no traffic came back through it.")
+    status = read_status()
+    if status.get("state") != "connected" or status.get("connected_at") != session:
+        warp_error("The VPN disconnected before WARP started.")
+    if process_start(owner) != started:
+        warp_error("NegroBlip closed before WARP started.")
+    for family, _default in families:
+        run([IP, family, "rule", "add", "fwmark", WARP_MARK, "lookup", WARP_TABLE, "priority", "100"])
+    warp_apply(owner)
+    pid = os.fork()
+    if pid == 0:
+        os.setsid()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+        os.closerange(3, 1024)
+        try:
+            warp_watch(owner, started, session)
+        except BaseException:
+            warp_down()
+        os._exit(0)
+    write_private(WARP_STATE, json.dumps({"owner": owner, "watcher": pid}))
+    os.chmod(WARP_STATE, 0o644)
+    if not iface_up(WARP_IFACE):
+        warp_error("WARP stopped right after starting.")
+
+
+def warp_watch(owner, started, session):
+    misses = 0
+    next_check = time.time() + 15
+    while process_start(owner) == started and iface_up(WARP_IFACE):
+        status = read_status()
+        if status.get("state") != "connected" or status.get("connected_at") != session:
+            break
+        if time.time() >= next_check:
+            next_check = time.time() + 15
+            handshake = wireguard_handshake(WARP_IFACE)[0]
+            if time.time() - handshake > 200 or not warp_alive():
+                misses += 1
+                next_check = time.time() + 5
+            else:
+                misses = 0
+            if misses >= 3:
+                warp_note("WARP stopped responding.")
+                break
+        time.sleep(1)
+    warp_down()
+
+
+POLICY_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>NegroBlip</vendor>
+  <action id="{POLICY_ACTION}">
+    <description>Manage NegroBlip VPN connections</description>
+    <message>Authentication is required to manage NegroBlip VPN connections</message>
+    <icon_name>network-vpn</icon_name>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">{INSTALLED_HELPER}</annotate>
+  </action>
+</policyconfig>
+"""
+
+
+def write_system_file(path, data, mode):
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(data if isinstance(data, bytes) else data.encode())
+    os.chmod(tmp, mode)
+    os.chown(tmp, 0, 0)
+    tmp.replace(path)
+
+
+def access_users():
+    try:
+        names = ACCESS_USERS.read_text().split()
+    except OSError:
+        return []
+    return [name for name in names if re.fullmatch(r"[A-Za-z0-9_.-]+", name)]
+
+
+def save_access_users(users):
+    users = sorted(set(users))
+    if not users:
+        RULE_FILE.unlink(missing_ok=True)
+        ACCESS_USERS.unlink(missing_ok=True)
+        return
+    write_system_file(ACCESS_USERS, "\n".join(users) + "\n", 0o644)
+    rule = (
+        "// Lets approved local users run the NegroBlip helper without a password.\n"
+        f"var negroblipUsers = {json.dumps(users)};\n"
+        "polkit.addRule(function(action, subject) {\n"
+        f"    if (action.id == \"{POLICY_ACTION}\" && subject.local && subject.active &&\n"
+        "        negroblipUsers.indexOf(subject.user) >= 0) {\n"
+        "        return polkit.Result.YES;\n"
+        "    }\n"
+        "});\n"
+    )
+    write_system_file(RULE_FILE, rule, 0o644)
+
+
+def install_access():
+    _home, uid = caller_home()
+    user = pwd.getpwuid(uid).pw_name
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", user):
+        print("Unsupported user name.", file=sys.stderr)
+        raise SystemExit(1)
+    source = Path(__file__).resolve()
+    if source != INSTALLED_HELPER:
+        write_system_file(INSTALLED_HELPER, source.read_bytes(), 0o755)
+    write_system_file(POLICY_FILE, POLICY_XML, 0o644)
+    save_access_users([*access_users(), user])
+
+
+def revoke_access():
+    _home, uid = caller_home()
+    user = pwd.getpwuid(uid).pw_name
+    save_access_users([name for name in access_users() if name != user])
+
+
+def main():
+    if os.geteuid() != 0:
+        die("Helper needs root.")
+    if len(sys.argv) < 2:
+        die("Missing helper command.")
+    command = sys.argv[1]
+    args = sys.argv[2:]
+    if command == "capture-env":
+        if os.environ.get("script_type") in ("up", "route-up") and openvpn_dir().is_dir() and os.environ.get("dev") == "ngate0":
+            capture_env()
+        return
+    if command == "version":
+        print(HELPER_VERSION)
+        return
+    if command == "install-access":
+        install_access()
+        return
+    if command == "revoke-access":
+        revoke_access()
+        return
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    if command in ("warp-up", "warp-down"):
+        lock = open(WARP_LOCK, "w")
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if command == "warp-up":
+            warp_up(args[0] if args else "", args[1] if len(args) > 1 else "")
+        else:
+            warp_down()
+            WARP_ERROR.unlink(missing_ok=True)
+        return
+    if command == "status":
+        print(json.dumps(read_status()))
+        return
+    if command == "disconnect":
+        disconnect()
+        return
+    if command == "connect":
+        if len(args) < 2:
+            die("Missing connection arguments.")
+        profile = args[0]
+        kill_switch = args[1] == "1"
+        split_path = args[2] if len(args) > 2 and args[2] != "-" else ""
+        auth_file = args[3] if len(args) > 3 and args[3] != "-" else ""
+        try:
+            if auth_file:
+                auth_file = str(safe_config_file(auth_file, "Credential file"))
+            if split_path:
+                split_path = str(safe_config_file(split_path, "Split tunnel file"))
+        except RuntimeError as exc:
+            die(str(exc))
+        wan_check = args[4] != "0" if len(args) > 4 else True
+        global ATTEMPT
+        if len(args) > 5 and re.fullmatch(r"[A-Za-z0-9]{8,64}", args[5]):
+            ATTEMPT = args[5]
+        try:
+            check_cancel()
+        except Cancelled:
+            CANCEL_FILE.unlink(missing_ok=True)
+            write_status(state="disconnected", detail="Connection attempt cancelled.", reason="cancelled")
+            raise SystemExit(3)
+        isolate = len(args) > 6 and args[6] == "1"
+        lock = open(RUN / "connect.lock", "w")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            print("Another connection attempt is already running.", file=sys.stderr)
+            raise SystemExit(1)
+        connect(profile, kill_switch, split_path, auth_file, wan_check, isolate)
+        return
+    if command == "isolate":
+        status = read_status()
+        if args and args[0] == "1":
+            if status.get("state") == "connected":
+                write_status(isolate=enable_isolation(status.get("iface") or IFACE_WG, status.get("subnets") or [], fatal=False))
+        else:
+            disable_isolation()
+            write_status(isolate=False)
+        return
+    if command == "cancel":
+        if args and re.fullmatch(r"[A-Za-z0-9]{8,64}", args[0]):
+            write_private(CANCEL_FILE, args[0])
+        return
+    if command == "killswitch":
+        status = read_status()
+        if args and args[0] == "1":
+            if status.get("state") != "connected":
+                print("Connect before enabling the kill switch.", file=sys.stderr)
+                raise SystemExit(1)
+            try:
+                enable_kill_switch(status.get("endpoints") or [], status.get("iface") or "ngate0")
+            except SystemExit:
+                write_status(**{k: v for k, v in status.items() if k != "updated"})
+                raise
+            write_status(kill_switch=True)
+        else:
+            disable_kill_switch()
+            write_status(kill_switch=False)
+        return
+    if command == "refresh-split":
+        split_path = args[0] if args else ""
+        if split_path:
+            try:
+                split_path = str(safe_config_file(split_path, "Split tunnel file"))
+            except RuntimeError as exc:
+                die(str(exc))
+        status = read_status()
+        if status.get("state") == "connected":
+            try:
+                apply_split(split_path)
+            except (Exception, SystemExit) as exc:
+                clear_split()
+                write_status(**{k: v for k, v in status.items() if k != "updated"})
+                write_status(split_path="")
+                if not isinstance(exc, SystemExit):
+                    print(str(exc), file=sys.stderr)
+                raise SystemExit(1)
+            write_status(split_path=split_path)
+        return
+    die(f"Unknown command {command}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(str(exc) or exc.__class__.__name__, file=sys.stderr)
+        raise SystemExit(1)

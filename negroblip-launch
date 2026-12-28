@@ -1,0 +1,19 @@
+#!/usr/bin/python3
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+paths = os.environ.get("PATH", "/usr/bin:/bin").split(":")
+os.environ["PATH"] = ":".join(paths + [p for p in ("/usr/sbin", "/sbin", "/usr/local/sbin") if p not in paths])
+
+try:
+    from negroblip.ui import main
+except (ImportError, ValueError) as exc:
+    sys.exit(f"NegroBlip VPN is missing a dependency: {exc}\nRun ./install.sh from the NegroBlip VPN folder.")
+
+if __name__ == "__main__":
+    main()

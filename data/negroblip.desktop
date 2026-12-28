@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=NegroBlip VPN
+Comment=OpenVPN and WireGuard client
+Exec=negroblip
+Icon=negroblip
+StartupWMClass=Negroblip
+Terminal=false
+Categories=Network;Security;
+StartupNotify=true
+Keywords=VPN;WireGuard;OpenVPN;Negroblip;

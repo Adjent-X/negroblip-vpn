@@ -1,0 +1,127 @@
+#!/usr/bin/python3
+"""Applies a fixed set of system fixes found by the NegroBlip startup check. Invoked through pkexec."""
+
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+SYSCTL_FILE = Path("/etc/sysctl.d/90-negroblip.conf")
+MODULES_FILE = Path("/etc/modules-load.d/negroblip.conf")
+PACKAGES = {"wireguard-tools", "openvpn", "nftables", "iproute2", "iputils-ping", "libnotify-bin"}
+MODULES = {"wireguard", "tun", "nf_tables", "tcp_bbr"}
+SYSCTLS = {
+    "ipv6": {"net.ipv6.conf.all.disable_ipv6": "0", "net.ipv6.conf.default.disable_ipv6": "0"},
+    "rp_filter": {"net.ipv4.conf.all.rp_filter": "2", "net.ipv4.conf.default.rp_filter": "2"},
+    "buffers": {"net.core.rmem_max": "7500000", "net.core.wmem_max": "7500000"},
+    "bbr": {"net.core.default_qdisc": "fq", "net.ipv4.tcp_congestion_control": "bbr"},
+}
+
+
+SYSTEM_PATH = "/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/sbin:/usr/local/bin"
+MANAGERS = (
+    ("apt-get", ["install", "-y", "--no-install-recommends"], {}),
+    ("dnf", ["install", "-y"], {"iproute2": "iproute", "iputils-ping": "iputils", "libnotify-bin": "libnotify"}),
+    ("yum", ["install", "-y"], {"iproute2": "iproute", "iputils-ping": "iputils", "libnotify-bin": "libnotify"}),
+    ("pacman", ["-S", "--needed", "--noconfirm"], {"iputils-ping": "iputils", "libnotify-bin": "libnotify"}),
+    ("zypper", ["--non-interactive", "install"], {"iputils-ping": "iputils", "libnotify-bin": "libnotify-tools"}),
+    ("xbps-install", ["-y"], {"iputils-ping": "iputils", "libnotify-bin": "libnotify"}),
+    ("apk", ["add"], {"iputils-ping": "iputils", "libnotify-bin": "libnotify"}),
+)
+
+
+def install(packages):
+    for manager, args, names in MANAGERS:
+        binary = shutil.which(manager, path=SYSTEM_PATH)
+        if binary:
+            run([binary, *args, *sorted({names.get(p, p) for p in packages})])
+            return
+    raise RuntimeError("No supported package manager was found.")
+
+
+def run(args):
+    env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "DEBIAN_FRONTEND": "noninteractive", "LANG": "C"}
+    result = subprocess.run(args, capture_output=True, text=True, env=env, stdin=subprocess.DEVNULL)
+    if result.returncode != 0:
+        raise RuntimeError((result.stderr or result.stdout or f"{args[0]} failed").strip())
+
+
+def read_lines(path):
+    try:
+        return [line.strip() for line in path.read_text().splitlines() if line.strip() and not line.startswith("#")]
+    except OSError:
+        return []
+
+
+def write(path, lines):
+    path.parent.mkdir(mode=0o755, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.tmp")
+    tmp.unlink(missing_ok=True)
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as handle:
+        handle.write("# Written by NegroBlip system check\n" + "".join(f"{line}\n" for line in lines))
+    tmp.replace(path)
+
+
+def load_module(name):
+    run([shutil.which("modprobe", path=SYSTEM_PATH) or "/usr/sbin/modprobe", name])
+    modules = read_lines(MODULES_FILE)
+    if name not in modules:
+        write(MODULES_FILE, [*modules, name])
+
+
+def apply_sysctl(values):
+    saved = {}
+    for line in read_lines(SYSCTL_FILE):
+        if "=" in line:
+            key, value = (part.strip() for part in line.split("=", 1))
+            saved[key] = value
+    for key, value in values.items():
+        Path("/proc/sys", *key.split(".")).write_text(value)
+        saved[key] = value
+    write(SYSCTL_FILE, [f"{key} = {value}" for key, value in saved.items()])
+
+
+def main():
+    if os.geteuid() != 0:
+        print("Root is required.", file=sys.stderr)
+        return 1
+    packages, modules, fixes = [], [], []
+    for action in sys.argv[1:]:
+        kind, _, name = action.partition(":")
+        if kind == "pkg" and name in PACKAGES:
+            packages.append(name)
+        elif kind == "mod" and name in MODULES:
+            modules.append(name)
+        elif kind == "sysctl" and name in SYSCTLS:
+            fixes.append(name)
+        else:
+            print(f"Unknown fix {action}", file=sys.stderr)
+            return 2
+    errors = []
+    if packages:
+        try:
+            install(packages)
+        except RuntimeError as exc:
+            errors.append(str(exc))
+    for name in modules:
+        try:
+            load_module(name)
+        except (RuntimeError, OSError) as exc:
+            errors.append(str(exc))
+    for name in fixes:
+        try:
+            if name == "bbr":
+                load_module("tcp_bbr")
+            apply_sysctl(SYSCTLS[name])
+        except (RuntimeError, OSError) as exc:
+            errors.append(str(exc))
+    if errors:
+        print("\n".join(errors), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
