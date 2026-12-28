@@ -16,6 +16,14 @@ A Linux desktop client for WireGuard and OpenVPN.
 
 ## Install
 
+Download the latest installer from [Releases](https://github.com/Adjent-X/negroblip-vpn/releases/latest) and run:
+
+```bash
+bash NegroBlip-VPN-*-linux.run
+```
+
+Or install from source:
+
 ```bash
 git clone https://github.com/Adjent-X/negroblip-vpn.git
 cd negroblip-vpn
@@ -29,8 +37,16 @@ On first launch, allow VPN access once so the privileged helper can be installed
 ## Uninstall
 
 ```bash
-./install.sh --uninstall
+~/.local/share/negroblip/install.sh --uninstall
 ```
+
+## Build
+
+```bash
+./build.sh
+```
+
+This writes a single-file installer and its checksum to `dist/`.
 
 ## Requirements
 

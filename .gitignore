@@ -4,3 +4,4 @@ __pycache__/
 *.ovpn
 auth.txt
 settings.json
+dist/

@@ -110,9 +110,9 @@ say "Installing NegroBlip VPN to $TARGET"
 mkdir -p "$DATA_HOME" "$(dirname "$BIN")" "$APPS"
 STAGE="$(mktemp -d "$DATA_HOME/.negroblip.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
-cp -r "$ROOT/negroblip" "$ROOT/helper" "$ROOT/data" "$ROOT/negroblip-launch" "$STAGE/"
+cp -r "$ROOT/negroblip" "$ROOT/helper" "$ROOT/data" "$ROOT/negroblip-launch" "$ROOT/install.sh" "$STAGE/"
 find "$STAGE" -name __pycache__ -type d -prune -exec rm -rf {} +
-chmod 755 "$STAGE" "$STAGE/negroblip-launch" "$STAGE/helper/negroblip-helper" "$STAGE/helper/negroblip-fix"
+chmod 755 "$STAGE" "$STAGE/negroblip-launch" "$STAGE/install.sh" "$STAGE/helper/negroblip-helper" "$STAGE/helper/negroblip-fix"
 rm -rf "$TARGET"
 mv "$STAGE" "$TARGET"
 trap - EXIT
