@@ -253,7 +253,8 @@ foreach($n in 'Modulus','Exponent','D','P','Q','DP','DQ','InverseQ'){ $o[$n]=[Co
         st = backend.read_status()
         print(json.dumps(st, indent=1))
         check("openvpn connected", st.get("state") == "connected")
-        check("openvpn gateway", st.get("gateway") == "10.77.0.1", str(st.get("gateway")))
+        check("openvpn gateway", ["10.77.0.0/24", "10.77.0.1"] in (st.get("subnets") or []), str(st.get("subnets")))
+        check("openvpn dns", "10.77.0.1" in (net.adapter("ngate0") or {}).get("dns", []))
         backend.disconnect()
         check("openvpn cleaned", not net.adapter("ngate0"))
     finally:

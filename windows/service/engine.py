@@ -949,6 +949,9 @@ class Engine:
         target = f"[{address}]" if ":" in address else address
         lines = [f"Endpoint = {target}:{port}" if l.split("=", 1)[0].strip().lower() == "endpoint" else l
                  for l in config.splitlines()]
+        mine = {a.split("/")[0] for v in P.wg_values(config, "address") for a in v.split(",")}
+        if any(a.split("/")[0] in {m.strip() for m in mine} for a in base["addrs"]):
+            self.warp_error("WARP cannot run on top of another WARP tunnel on Windows.")
         wa = start_wg(WARP, "\n".join(lines), mtu=1280)
         if not wa:
             self.warp_error("WARP tunnel did not start.")

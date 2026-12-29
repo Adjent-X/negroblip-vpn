@@ -17,7 +17,7 @@ BACKUP=""
 STEP="starting"
 
 mkdir -p "$(dirname "$LOG")" 2>/dev/null && : >>"$LOG" 2>/dev/null || LOG=/dev/null
-log() { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null || true; }
+log() { { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG"; } 2>/dev/null || true; }
 say() { STEP="$*"; log "$*"; printf '\033[1;31m==>\033[0m %s\n' "$*"; }
 warn() { log "warning: $*"; printf '\033[1;33mWarning:\033[0m %s\n' "$*" >&2; }
 die() {
