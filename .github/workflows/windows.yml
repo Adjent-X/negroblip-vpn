@@ -23,33 +23,32 @@ jobs:
 
       - uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: true
           install: >-
-            mingw-w64-x86_64-python
-            mingw-w64-x86_64-python-gobject
-            mingw-w64-x86_64-python-cairo
-            mingw-w64-x86_64-python-pip
-            mingw-w64-x86_64-gtk3
-            mingw-w64-x86_64-adwaita-icon-theme
-            mingw-w64-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-gtk3
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-librsvg
 
       - name: Prepare sources
         run: |
           python windows/extract_profiles.py
-          git diff --exit-code windows/service/profiles.py
+          git diff --ignore-cr-at-eol --exit-code windows/service/profiles.py
           python windows/fetch_deps.py
 
       - name: Build service
         run: |
-          python -m pip install pyinstaller==6.11.1
+          python -m pip install pyinstaller==6.22.3
           python -m PyInstaller --noconfirm --distpath windows/out --workpath build/service windows/service.spec
           Copy-Item windows/deps/WinDivert* windows/out/service/
 
       - name: Build app
         shell: msys2 {0}
         run: |
-          python -m pip install --break-system-packages pyinstaller==6.11.1
           python -m PyInstaller --noconfirm --distpath windows/out --workpath build/app windows/app.spec
 
       - name: Build installer

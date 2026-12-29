@@ -282,4 +282,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--uninstall"]:
+        import fixes
+        fixes.restore()
+        sys.exit(0)
     sys.exit(main())

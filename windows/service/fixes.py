@@ -24,8 +24,28 @@ def _ipv6():
             value = 0
         if value & 0xFF == 0xFF or value & 0x10:
             winreg.SetValueEx(k, "DisabledComponents", 0, winreg.REG_DWORD, 0)
+    marker = paths.state_dir() / "private" / "no-wan-ipv6.json"
+    try:
+        saved = json.loads(marker.read_text()).get("adapters", [])
+    except (OSError, ValueError):
+        saved = []
+    listed = net.powershell("Get-NetAdapter -Physical | Get-NetAdapterBinding -ComponentID ms_tcpip6 | "
+                            "Where-Object Enabled | ForEach-Object Name").stdout.splitlines()
+    saved = sorted(set(saved) | {n.strip() for n in listed if n.strip()})
+    marker.write_text(json.dumps({"adapters": saved}))
     net.powershell("Get-NetAdapter -Physical | Disable-NetAdapterBinding -ComponentID ms_tcpip6")
-    (paths.state_dir() / "private" / "no-wan-ipv6.json").write_text(json.dumps({"enabled": True}))
+
+
+def restore():
+    marker = paths.state_dir() / "private" / "no-wan-ipv6.json"
+    try:
+        saved = json.loads(marker.read_text()).get("adapters", [])
+    except (OSError, ValueError):
+        return
+    for name in saved:
+        quoted = name.replace("'", "''")
+        net.powershell(f"Enable-NetAdapterBinding -Name '{quoted}' -ComponentID ms_tcpip6")
+    marker.unlink(missing_ok=True)
 
 
 def _clock():

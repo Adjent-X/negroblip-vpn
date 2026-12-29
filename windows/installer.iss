@@ -48,6 +48,7 @@ Filename: "{app}\NegroBlipVPN.exe"; Description: "Launch NegroBlip VPN"; Flags: 
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM NegroBlipVPN.exe"; Flags: runhidden; RunOnceId: "KillApp"
 Filename: "{sys}\net.exe"; Parameters: "stop NegroBlipVPN"; Flags: runhidden; RunOnceId: "StopSvc"
 Filename: "{sys}\sc.exe"; Parameters: "delete NegroBlipVPN"; Flags: runhidden; RunOnceId: "DelSvc"
+Filename: "{app}\service\negroblip-service.exe"; Parameters: "--uninstall"; Flags: runhidden; RunOnceId: "Restore"
 Filename: "{sys}\sc.exe"; Parameters: "stop WinDivert"; Flags: runhidden; RunOnceId: "StopWD"
 Filename: "{sys}\sc.exe"; Parameters: "delete WinDivert"; Flags: runhidden; RunOnceId: "DelWD"
 
