@@ -37,6 +37,7 @@ def _ipv6():
 
 
 def restore():
+    net.netsh("advfirewall", "firewall", "delete", "rule", "name=NegroBlip VPN relay")
     marker = paths.state_dir() / "private" / "no-wan-ipv6.json"
     try:
         saved = json.loads(marker.read_text()).get("adapters", [])

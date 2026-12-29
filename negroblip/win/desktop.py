@@ -65,8 +65,21 @@ SHOWMENU = 0x8003
 
 
 def load_fonts():
-    for font in (paths.bundle_dir() / "fonts").glob("*.ttf"):
+    folder = paths.bundle_dir() / "fonts"
+    fonts = list(folder.glob("*.ttf"))
+    for font in fonts:
         _add_font(str(font), 0x10, None)
+    for name in ("libfontconfig-1.dll", "fontconfig-1.dll"):
+        lib_path = paths.bundle_dir() / name
+        if lib_path.is_file():
+            try:
+                fc = ctypes.CDLL(str(lib_path))
+                fc.FcConfigGetCurrent.restype = P
+                fc.FcConfigAppFontAddDir.argtypes = [P, ctypes.c_char_p]
+                fc.FcConfigAppFontAddDir(fc.FcConfigGetCurrent(), str(folder).encode("utf-8"))
+            except (OSError, AttributeError):
+                pass
+            break
 
 
 def set_app_id():

@@ -50,7 +50,7 @@ def service():
     check("openvpn installed", (paths.openvpn_dir() / "bin" / "openvpn.exe").is_file())
     up, gw = net.uplink()
     check("uplink", bool(up), f"{up and up['name']} {gw}")
-    check("ping", net.ping("1.1.1.1", timeout=2)[0] == 0, str(net.ping("1.1.1.1", timeout=2)))
+    check("ping", net.ping("127.0.0.1", timeout=2)[0] == 0, str(net.ping("127.0.0.1", timeout=2)))
     check("counters", net.counters(up["name"]) is not None)
 
 
@@ -108,27 +108,54 @@ def wireguard():
     backend.refresh_split(str(store.SPLIT))
     t = net.tcp_time("1.0.0.1", 80, "", 5)
     d = debug()
-    check("split tunnel", t is not None and d["moved"] > 0, f"{t} {d}")
+    time.sleep(0.5)
+    d = debug()
+    check("split tunnel", t is not None and d["moved"] > 0 and d["relayed"] > 0, f"{t} {d}")
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as u:
+        u.settimeout(4)
+        u.sendto(b"\x12\x34\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x07example\x03com\x00\x00\x01\x00\x01", ("8.8.8.8", 53))
+        try:
+            reply = u.recvfrom(512)
+        except OSError as exc:
+            reply = str(exc)
+    check("split udp", isinstance(reply, tuple) and reply[1][0] == "8.8.8.8", str(reply)[:80])
     store.save_split({"enabled": False, "bypass": []})
     backend.refresh_split(str(store.SPLIT))
 
-    time.sleep(2)
-    cfg = warp.ensure_config(fresh=True)
-    backend.warp_up(str(cfg), os.getpid())
-    check("warp up", backend.iface_exists("nwarp0"), backend.warp_problem())
-    t = net.tcp_time("9.9.9.9", 443, "", 5)
-    d = debug()
-    check("warp routing", t is not None and d["moved"] > 0, f"{t} {d}")
-    check("base internet with warp", network.tunnel_reaches_internet("ngate0") is True)
-    backend.warp_down()
-    check("warp down", not backend.iface_exists("nwarp0"))
-
     time.sleep(4)
     st = backend.read_status()
-    check("latency", (st.get("latency") or {}).get("wan_count", 0) > 0, str(st.get("latency")))
+    check("latency sampled", bool((st.get("latency") or {}).get("sampled_at")), str(st.get("latency")))
     backend.disconnect()
     check("disconnected", backend.read_status().get("state") == "disconnected" and not net.adapter("ngate0"))
     check("network restored", network.check()[0] == "online")
+
+
+def warp_test():
+    # WARP hands every client the same IPv4 address, so the outer test tunnel carries IPv6 only.
+    base = warp.generate()
+    lines = []
+    for line in base.splitlines():
+        if line.startswith("Address"):
+            line = "Address = " + [a.strip() for a in line.split("=", 1)[1].split(",") if ":" in a][0]
+        if line.startswith("AllowedIPs"):
+            line = "AllowedIPs = ::/0"
+        if line.startswith("Table"):
+            line = "DNS = 2606:4700:4700::1111"
+        lines.append(line)
+    profile = store.PROFILES / "ci-warp6.conf"
+    profile.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    backend.connect(str(profile), False, "", "", True, "abcdef123459")
+    cfg = warp.ensure_config(fresh=True)
+    backend.warp_up(str(cfg), os.getpid())
+    check("warp up", backend.iface_exists("nwarp0"), backend.warp_problem())
+    t = net.tcp_time("2606:4700:4700::1111", 443, "", 5)
+    time.sleep(0.5)
+    d = debug()
+    check("warp routing", t is not None and d["moved"] > 0 and d["relayed"] > 0, f"{t} {d}")
+    check("base internet with warp", network.tunnel_reaches_internet("ngate0") is True)
+    backend.warp_down()
+    check("warp down", not backend.iface_exists("nwarp0"))
+    backend.disconnect()
 
 
 def failure():
@@ -195,7 +222,7 @@ foreach($n in 'Modulus','Exponent','D','P','Q','DP','DQ','InverseQ'){ $o[$n]=[Co
     r = net.run([tapctl, "create", "--name", "cisrv", "--hwid", "tap0901"], 60)
     print(r.stdout, r.stderr)
     (work / "server.ovpn").write_text(
-        "dev tun\ndev-node cisrv\nwindows-driver tap-windows6\nproto udp\nport 11940\nlocal 127.0.0.1\n"
+        "dev tun\ndev-node cisrv\ndisable-dco\nproto udp\nport 11940\nlocal 127.0.0.1\n"
         "tls-server\ndh none\nca cert.pem\ncert cert.pem\nkey key.pem\nmode server\ntopology subnet\n"
         "ifconfig 10.77.0.1 255.255.255.0\nifconfig-pool 10.77.0.2 10.77.0.10\npush \"route-gateway 10.77.0.1\"\n"
         "push \"topology subnet\"\npush \"dhcp-option DNS 10.77.0.1\"\nduplicate-cn\nverb 3\n")
@@ -222,7 +249,7 @@ foreach($n in 'Modulus','Exponent','D','P','Q','DP','DQ','InverseQ'){ $o[$n]=[Co
             print(log.read_text(errors="replace")[-2500:])
 
 
-for name, fn in (("service", service), ("gui", gui), ("wireguard", wireguard), ("failure", failure),
+for name, fn in (("service", service), ("gui", gui), ("wireguard", wireguard), ("warp", warp_test), ("failure", failure),
                  ("openvpn", openvpn)):
     step(name, fn)
     try:

@@ -64,6 +64,8 @@ def run(app):
             report["checks"] = [i["key"] for i in getattr(app.checks, "issues", [])]
             families = {f.get_name() for f in PangoCairo.font_map_get_default().list_families()}
             report["fonts"] = sorted(f for f in families if f in ("Quicksand", "Lato"))
+            report["font_files"] = [f.name for f in (ui.APP_DIR / "fonts").glob("*")]
+            report["font_map"] = type(PangoCairo.font_map_get_default()).__name__
             theme = Gtk.IconTheme.get_default()
             report["icons"] = theme.has_icon("preferences-system-symbolic")
             report["date"] = ui._date("%b %-d, %Y, %-I:%M %p", 1700000000)

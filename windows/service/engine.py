@@ -134,6 +134,8 @@ def start_wg(name, config, mtu=None):
         if a and a["up"] and (net.source(a, 4) or net.source(a, 6)):
             return a
         time.sleep(0.3)
+    dump = net.run([wireguard_exe(), "/dumplog"], timeout=10).stdout
+    log(f"{name} did not come up: {net.adapter(name)}\n" + "\n".join(dump.splitlines()[-25:]))
     return None
 
 
@@ -177,6 +179,35 @@ def decode(value, limit=1_000_000):
     return data
 
 
+def probe_remote(host, port, proto):
+    tcp = proto.startswith("tcp")
+    try:
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP if tcp else socket.IPPROTO_UDP)
+    except (OSError, UnicodeError):
+        return f"could not resolve {host}"
+    error = f"no route to {host}"
+    for family, socktype, _p, _c, sockaddr in infos:
+        if net.best_route(sockaddr[0]) is None:
+            continue
+        sock = socket.socket(family, socktype)
+        try:
+            if tcp:
+                sock.settimeout(4)
+                sock.connect(sockaddr)
+                return ""
+            sock.sendto(bytes([0x38]) + os.urandom(8) + bytes(5), sockaddr)
+            return ""
+        except ConnectionRefusedError:
+            error = f"{host}:{port} refused the connection"
+        except socket.timeout:
+            error = f"{host}:{port} timed out"
+        except OSError as exc:
+            error = f"{host}:{port} unreachable ({exc.strerror or exc})"
+        finally:
+            sock.close()
+    return error
+
+
 class Engine:
     def __init__(self):
         self.lock = threading.RLock()
@@ -213,7 +244,12 @@ class Engine:
         }
         for name in P.HOOKS:
             setattr(P, name, hooks[name])
+        P.probe_remote = probe_remote
         self.cleanup()
+        exe = paths.service_dir() / paths.HELPER_EXE
+        net.netsh("advfirewall", "firewall", "delete", "rule", "name=NegroBlip VPN relay")
+        net.netsh("advfirewall", "firewall", "add", "rule", "name=NegroBlip VPN relay", "dir=in", "action=allow",
+                  f"program={exe}", "protocol=TCP", "enable=yes")
 
     # status -------------------------------------------------------------
     def read_status(self):
@@ -302,6 +338,17 @@ class Engine:
             return None
         return rtt if status == 0 else None
 
+    def latency_ms(self, host, iface=""):
+        value = self.ping_ms(host, iface)
+        if value is not None or not host:
+            return value
+        src = net.source(net.adapter(iface), 6 if ":" in host else 4) if iface else ""
+        if iface and not src:
+            return None
+        port = 53 if iface else 443
+        value = net.tcp_time(host, port, src, 1.0)
+        return round(value, 3) if value is not None else None
+
     def _probe_routes(self, iface, store):
         a = net.adapter(iface)
         if not a:
@@ -337,11 +384,7 @@ class Engine:
 
     def _tap(self, hwid):
         tapctl = tapctl_exe()
-        listing = net.run([tapctl, "list"]).stdout
-        for line in listing.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2 and parts[-1].strip() == IFACE:
-                net.run([tapctl, "delete", parts[0].strip()])
+        self._drop_tap()
         result = net.run([tapctl, "create", "--name", IFACE, "--hwid", hwid], timeout=60)
         if result.returncode:
             log(f"tapctl {hwid}: {result.stdout} {result.stderr}")
@@ -357,9 +400,9 @@ class Engine:
         if not tapctl_exe().is_file():
             return
         for line in net.run([tapctl_exe(), "list"]).stdout.splitlines():
-            parts = line.split("\t")
-            if len(parts) >= 2 and parts[-1].strip() == IFACE:
-                net.run([tapctl_exe(), "delete", parts[0].strip()], timeout=30)
+            parts = [p.strip() for p in line.split("\t")]
+            if len(parts) >= 2 and parts[1] == IFACE:
+                net.run([tapctl_exe(), "delete", parts[0]], timeout=30)
 
     def start_openvpn(self, config, auth):
         if not ovpn_exe().is_file():
@@ -379,8 +422,10 @@ class Engine:
         for hwid, driver in drivers:
             if not self._tap(hwid):
                 continue
-            cmd = [str(ovpn_exe()), "--config", str(profile), "--dev", "tun", "--dev-node", IFACE,
-                   "--windows-driver", driver, "--log", str(logf), "--verb", "3", "--route-noexec",
+            cmd = [str(ovpn_exe()), "--config", str(profile), "--dev", "tun", "--dev-node", IFACE]
+            if driver == "tap-windows6":
+                cmd.append("--disable-dco")
+            cmd += ["--log", str(logf), "--verb", "3", "--route-noexec",
                    "--route-delay", "0", "--script-security", "2", "--up", str(work / "up.bat"),
                    "--route-up", str(work / "route.bat"), "--connect-retry-max", "2"]
             if auth:
@@ -515,6 +560,8 @@ class Engine:
     def enable_kill_switch(self, endpoints):
         luids = [a["luid"] for a in net.adapters() if a["name"] in (IFACE, WARP)]
         apps = [p for p in self.split_apps if os.path.isfile(p)]
+        if self.split_apps:
+            apps.append(str(paths.service_dir() / paths.HELPER_EXE))
         if self.ovpn:
             apps.append(str(ovpn_exe()))
         try:
@@ -787,11 +834,27 @@ class Engine:
                 if ticks % 10 == 0:
                     self.enforce_no_wan_ipv6()
                 if ticks % 3 == 0:
-                    P.sample_latency(status)
+                    self.sample_latency(status)
             except Exception:
                 log(traceback.format_exc())
             ticks += 1
             time.sleep(1)
+
+    def sample_latency(self, status):
+        latency = dict(status.get("latency") or {})
+        gateway, wan = status.get("gateway") or "", status.get("wan_target") or ""
+        samples = {
+            "gateway": self.latency_ms(gateway, "" if status.get("gateway_outside") else IFACE) if gateway else None,
+            "wan": self.latency_ms(wan, IFACE) if wan else None,
+        }
+        for name, value in samples.items():
+            latency[name] = value
+            if value is not None:
+                latency[f"{name}_sum"] = round(float(latency.get(f"{name}_sum") or 0) + value, 3)
+                latency[f"{name}_count"] = int(latency.get(f"{name}_count") or 0) + 1
+        latency["sampled_at"] = int(time.time())
+        if self.read_status().get("state") == "connected":
+            self.write_status(latency=latency)
 
     def enforce_no_wan_ipv6(self):
         if not NO_WAN_IPV6.exists():

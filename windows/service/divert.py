@@ -1,7 +1,13 @@
-"""Per-flow rerouting with WinDivert for split tunneling and WARP routing."""
+"""Per-flow rerouting with WinDivert for split tunneling and WARP routing.
+
+Selected flows are redirected to a local relay, which opens the real connection
+from the interface the flow should leave through.
+"""
 
 import ctypes
 import ipaddress
+import selectors
+import socket
 import struct
 import threading
 import time
@@ -21,6 +27,7 @@ class ADDRESS(ctypes.Structure):
 
 
 OUTBOUND = 1 << 17
+IPV6 = 1 << 20
 _lib = None
 
 
@@ -62,86 +69,120 @@ def port_filter(text, field):
     return "(" + " or ".join(terms) + ")"
 
 
+def _ip(raw):
+    return str(ipaddress.ip_address(raw))
+
+
 class Target:
     def __init__(self, adapter, mtu=0):
+        self.adapter = adapter
         self.name = adapter["name"]
-        self.idx = {4: adapter["index"], 6: adapter["index6"]}
-        self.src = {}
-        for v in (4, 6):
-            ip = net.source(adapter, v)
-            if ip:
-                self.src[v] = ipaddress.ip_address(ip).packed
+        self.src = {v: net.source(adapter, v) for v in (4, 6) if net.source(adapter, v)}
         self.mtu = mtu or adapter["mtu"]
 
+    def socket(self, version, kind):
+        sock = socket.socket(socket.AF_INET if version == 4 else socket.AF_INET6, kind)
+        try:
+            net.bind_interface(sock, self.adapter)
+            sock.bind((self.src[version], 0))
+        except OSError:
+            sock.close()
+            raise
+        return sock
 
-def clamp_mss(buf, off, limit):
-    if not buf[off + 13] & 0x02:
-        return
-    end = off + (buf[off + 12] >> 4) * 4
-    i = off + 20
-    while i < end:
-        kind = buf[i]
-        if kind == 0:
-            return
-        if kind == 1:
-            i += 1
-            continue
-        if i + 1 >= end or buf[i + 1] < 2:
-            return
-        if kind == 2 and buf[i + 1] == 4 and i + 4 <= end:
-            if struct.unpack_from(">H", buf, i + 2)[0] > limit:
-                struct.pack_into(">H", buf, i + 2, limit)
-            return
-        i += buf[i + 1]
+
+class Flow:
+    __slots__ = ("target", "seen", "local", "lport", "remote", "rport", "ifidx", "subidx", "sock", "version")
+
+    def __init__(self, target, local, lport, remote, rport, addr):
+        self.target, self.local, self.lport, self.remote, self.rport = target, local, lport, remote, rport
+        self.ifidx, self.subidx = addr.ifidx, addr.subidx
+        self.version = 4 if len(local) == 4 else 6
+        self.seen = time.monotonic()
+        self.sock = None
 
 
 class Router:
     def __init__(self, base, split=None, split_apps=(), split_sid="", warp=None, warp_ports="", skip=()):
-        self.base = Target(base)
-        self.base_idx = set(self.base.idx.values())
+        self.base_idx = {base["index"], base["index6"]}
         self.split = split
         self.apps = {procs.norm(a) for a in split_apps}
         self.sid = split_sid
         self.warp = warp
         self.warp_ports = parse_ports(warp_ports) if warp else set()
         self.skip = {ipaddress.ip_address(s).packed for s in skip}
-        self.flows = {}
-        self.back = {}
+        self.tcp = {}
+        self.udp = {}
         self.pid_cache = {}
         self.owner_cache = {}
         self.running = True
         self.error = ""
         self.moved = 0
+        self.relayed = 0
+        self.listeners = []
+        self.conns = set()
+        self.lock = threading.Lock()
+        self.selector = selectors.DefaultSelector()
+        self.udp_pending = []
 
+        self.port = self._listen()
         base_f = " or ".join(f"ifIdx == {i}" for i in sorted(self.base_idx))
-        targets = set()
-        for t in (split, warp):
-            if t:
-                targets.update(t.idx.values())
-        tgt_f = " or ".join(f"ifIdx == {i}" for i in sorted(targets))
         if split:
-            out = f"(outbound and ({base_f}))"
-            inc = f"(inbound and ({tgt_f}))"
+            scope = "(tcp or udp)"
         else:
-            out = f"(outbound and ({base_f}) and ({port_filter(warp_ports, 'tcp.DstPort')} or {port_filter(warp_ports, 'udp.DstPort')}))"
-            inc = f"(inbound and ({tgt_f}) and ({port_filter(warp_ports, 'tcp.SrcPort')} or {port_filter(warp_ports, 'udp.SrcPort')}))"
-        flt = f"(tcp or udp) and !loopback and ({out} or {inc})"
+            scope = (f"({port_filter(warp_ports, 'tcp.DstPort')} or {port_filter(warp_ports, 'udp.DstPort')}"
+                     f" or tcp.SrcPort == {self.port})")
+        flt = f"outbound and !loopback and ({base_f}) and {scope}"
         d = lib()
         self.handle = d.WinDivertOpen(flt.encode(), 0, 0, 0)
         if not self.handle or self.handle == w.HANDLE(-1).value:
-            raise OSError(f"WinDivert could not start (error {ctypes.get_last_error()}).")
+            err = ctypes.get_last_error()
+            for s in self.listeners:
+                s.close()
+            raise OSError(f"WinDivert could not start (error {err}).")
         d.WinDivertSetParam(self.handle, 0, 8192)
         d.WinDivertSetParam(self.handle, 2, 16 * 1024 * 1024)
-        self.thread = threading.Thread(target=self._loop, daemon=True)
-        self.thread.start()
+        self.threads = [threading.Thread(target=self._loop, daemon=True),
+                        threading.Thread(target=self._udp_loop, daemon=True)]
+        self.threads += [threading.Thread(target=self._accept, args=(s,), daemon=True) for s in self.listeners]
+        for t in self.threads:
+            t.start()
+
+    def _listen(self):
+        v4 = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        v4.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        v4.bind(("0.0.0.0", 0))
+        port = v4.getsockname()[1]
+        v4.listen(128)
+        self.listeners.append(v4)
+        try:
+            v6 = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+            v6.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1)
+            v6.bind(("::", port))
+            v6.listen(128)
+            self.listeners.append(v6)
+        except OSError:
+            pass
+        return port
 
     def stop(self):
         self.running = False
         d = lib()
         d.WinDivertShutdown(self.handle, 3)
-        self.thread.join(3)
+        for s in self.listeners:
+            s.close()
+        with self.lock:
+            conns = list(self.conns)
+        for s in conns:
+            try:
+                s.close()
+            except OSError:
+                pass
+        for t in self.threads:
+            t.join(2)
         d.WinDivertClose(self.handle)
 
+    # selection ----------------------------------------------------------
     def _split_pid(self, pid):
         now = time.monotonic()
         hit = self.pid_cache.get(pid)
@@ -191,6 +232,7 @@ class Router:
             return self.warp
         return None
 
+    # packet loop --------------------------------------------------------
     def _loop(self):
         d = lib()
         buf = (ctypes.c_ubyte * 65536)()
@@ -205,10 +247,14 @@ class Router:
                 break
             n = size.value
             try:
-                if self._handle(view, n, addr):
-                    d.WinDivertHelperCalcChecksums(buf, n, ctypes.byref(addr), 0)
+                action = self._handle(view, n, addr)
             except Exception:
-                pass
+                action = 0
+            if action == 2:
+                continue
+            if action == 1:
+                addr.bits &= ~OUTBOUND
+                d.WinDivertHelperCalcChecksums(buf, n, ctypes.byref(addr), 0)
             d.WinDivertSend(self.handle, buf, n, None, ctypes.byref(addr))
             now = time.monotonic()
             if now - last_gc > 30:
@@ -221,61 +267,187 @@ class Router:
             off = (b[0] & 0x0F) * 4
             proto = b[9]
             s_at, d_at, alen = 12, 16, 4
-            if struct.unpack_from(">H", b, 6)[0] & 0x1FFF:
-                return False
+            if struct.unpack_from(">H", b, 6)[0] & 0x3FFF:
+                return 0
         elif version == 6:
             off, proto = 40, b[6]
             s_at, d_at, alen = 8, 24, 16
         else:
-            return False
+            return 0
         if proto not in (6, 17) or n < off + 8:
-            return False
+            return 0
         sport, dport = struct.unpack_from(">HH", b, off)
         src, dst = bytes(b[s_at:s_at + alen]), bytes(b[d_at:d_at + alen])
         now = time.monotonic()
-        if addr.bits & OUTBOUND:
-            if addr.ifidx not in self.base_idx:
-                return False
-            key = (proto, src, sport, dst, dport)
-            flow = self.flows.get(key)
-            syn = proto == 6 and n >= off + 20 and (b[off + 13] & 0x12) == 0x02
-            if flow is None or (syn and flow[0] is None):
-                if proto == 6 and not syn:
-                    return False
-                target = self._choose(version, proto, sport, dport, dst)
-                flow = [target, now, addr.ifidx, addr.subidx, src]
-                self.flows[key] = flow
-                if target:
-                    self.back[(proto, target.src[version], sport, dst, dport)] = flow
+
+        if proto == 6:
+            if n < off + 20:
+                return 0
+            if sport == self.port:
+                flow = self.tcp.get((dst, dport))
+                if not flow or not flow.target:
+                    return 0
+                flow.seen = now
+                b[s_at:s_at + alen], b[d_at:d_at + alen] = flow.remote, flow.local
+                struct.pack_into(">HH", b, off, flow.rport, flow.lport)
+                addr.ifidx, addr.subidx = flow.ifidx, flow.subidx
+                return 1
+            key = (dst, sport)
+            flow = self.tcp.get(key)
+            syn = (b[off + 13] & 0x12) == 0x02
+            if syn and (flow is None or flow.rport != dport or flow.local != src):
+                flow = Flow(self._choose(version, 6, sport, dport, dst), src, sport, dst, dport, addr)
+                self.tcp[key] = flow
+                if flow.target:
                     self.moved += 1
-            flow[1] = now
-            target = flow[0]
-            if not target:
-                return False
-            b[s_at:s_at + alen] = target.src[version]
-            addr.ifidx, addr.subidx = target.idx[version], 0
-            if proto == 6 and n >= off + 20:
-                clamp_mss(b, off, target.mtu - (40 if version == 4 else 60))
-            return True
-        flow = self.back.get((proto, dst, dport, src, sport))
-        if not flow:
-            return False
-        flow[1] = now
-        b[d_at:d_at + alen] = flow[4]
-        addr.ifidx, addr.subidx = flow[2], flow[3]
-        if proto == 6 and n >= off + 20:
-            clamp_mss(b, off, flow[0].mtu - (40 if version == 4 else 60))
-        return True
+            if not flow or not flow.target or flow.rport != dport:
+                return 0
+            flow.seen = now
+            b[s_at:s_at + alen], b[d_at:d_at + alen] = flow.remote, flow.local
+            struct.pack_into(">HH", b, off, flow.lport, self.port)
+            return 1
+
+        key = (src, sport, dst, dport)
+        flow = self.udp.get(key)
+        if flow is None:
+            flow = Flow(self._choose(version, 17, sport, dport, dst), src, sport, dst, dport, addr)
+            if flow.target:
+                try:
+                    flow.sock = flow.target.socket(version, socket.SOCK_DGRAM)
+                    flow.sock.connect((_ip(dst), dport))
+                    flow.sock.setblocking(False)
+                    with self.lock:
+                        self.udp_pending.append(flow)
+                    self.moved += 1
+                except OSError:
+                    flow.target = None
+            self.udp[key] = flow
+        flow.seen = now
+        if not flow.target:
+            return 0
+        try:
+            flow.sock.send(bytes(b[off + 8:n]))
+        except OSError:
+            pass
+        return 2
+
+    # TCP relay ----------------------------------------------------------
+    def _accept(self, listener):
+        while self.running:
+            try:
+                client, peer = listener.accept()
+            except OSError:
+                if not self.running:
+                    return
+                continue
+            try:
+                remote = ipaddress.ip_address(peer[0].split("%")[0]).packed
+            except ValueError:
+                client.close()
+                continue
+            flow = self.tcp.get((remote, peer[1]))
+            if not flow or not flow.target:
+                client.close()
+                continue
+            threading.Thread(target=self._relay, args=(client, flow), daemon=True).start()
+
+    def _relay(self, client, flow):
+        upstream = None
+        try:
+            upstream = flow.target.socket(flow.version, socket.SOCK_STREAM)
+            with self.lock:
+                self.conns.update((client, upstream))
+            upstream.settimeout(10)
+            upstream.connect((_ip(flow.remote), flow.rport))
+            upstream.settimeout(None)
+            client.settimeout(None)
+            self.relayed += 1
+            t = threading.Thread(target=self._pipe, args=(upstream, client), daemon=True)
+            t.start()
+            self._pipe(client, upstream)
+            t.join()
+        except OSError:
+            pass
+        finally:
+            for s in (client, upstream):
+                if s is not None:
+                    with self.lock:
+                        self.conns.discard(s)
+                    s.close()
+
+    @staticmethod
+    def _pipe(a, b):
+        try:
+            while True:
+                data = a.recv(65536)
+                if not data:
+                    break
+                b.sendall(data)
+            b.shutdown(socket.SHUT_WR)
+        except OSError:
+            for s in (a, b):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+
+    # UDP relay ----------------------------------------------------------
+    def _udp_loop(self):
+        d = lib()
+        while self.running:
+            with self.lock:
+                pending, self.udp_pending = self.udp_pending, []
+            for flow in pending:
+                try:
+                    self.selector.register(flow.sock, selectors.EVENT_READ, flow)
+                except (KeyError, ValueError, OSError):
+                    pass
+            if not self.selector.get_map():
+                time.sleep(0.02)
+                continue
+            try:
+                events = self.selector.select(0.02)
+            except OSError:
+                for k in list(self.selector.get_map().values()):
+                    if k.fileobj.fileno() == -1:
+                        self.selector.unregister(k.fileobj)
+                continue
+            for k, _ in events:
+                flow = k.data
+                try:
+                    data = flow.sock.recv(65535)
+                except BlockingIOError:
+                    continue
+                except OSError:
+                    continue
+                flow.seen = time.monotonic()
+                self.relayed += 1
+                self._inject_udp(d, flow, data)
+        for k in list(self.selector.get_map().values()):
+            k.fileobj.close()
+
+    def _inject_udp(self, d, flow, data):
+        udp = struct.pack(">HHHH", flow.rport, flow.lport, 8 + len(data), 0) + data
+        addr = ADDRESS()
+        if flow.version == 4:
+            head = struct.pack(">BBHHHBBH4s4s", 0x45, 0, 20 + len(udp), 0, 0, 64, 17, 0, flow.remote, flow.local)
+        else:
+            head = struct.pack(">IHBB16s16s", 6 << 28, len(udp), 17, 64, flow.remote, flow.local)
+            addr.bits |= IPV6
+        packet = head + udp
+        buf = ctypes.create_string_buffer(packet, len(packet))
+        addr.ifidx, addr.subidx = flow.ifidx, flow.subidx
+        d.WinDivertHelperCalcChecksums(buf, len(packet), ctypes.byref(addr), 0)
+        d.WinDivertSend(self.handle, buf, len(packet), None, ctypes.byref(addr))
 
     def _gc(self, now):
-        for key, flow in list(self.flows.items()):
-            limit = 120 if key[0] == 17 else 1800
-            if flow[0] is None:
-                limit = 60
-            if now - flow[1] > limit:
-                del self.flows[key]
-                if flow[0]:
-                    version = 4 if len(key[1]) == 4 else 6
-                    self.back.pop((key[0], flow[0].src[version], key[2], key[3], key[4]), None)
+        for key, flow in list(self.tcp.items()):
+            if now - flow.seen > (1800 if flow.target else 120):
+                self.tcp.pop(key, None)
+        for key, flow in list(self.udp.items()):
+            if now - flow.seen > 120:
+                self.udp.pop(key, None)
+                if flow.sock:
+                    flow.sock.close()
         if len(self.pid_cache) > 2000:
             self.pid_cache.clear()

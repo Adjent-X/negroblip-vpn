@@ -321,6 +321,13 @@ if WINDOWS:
 def apply_theme():
     Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
     if WINDOWS:
+        font_map = PangoCairo.font_map_get_default()
+        if hasattr(font_map, "add_font_file"):
+            for font in (APP_DIR / "fonts").glob("*.ttf"):
+                try:
+                    font_map.add_font_file(str(font))
+                except Exception as exc:
+                    store.log_event(f"could not load font {font.name}: {exc}")
         Gtk.Settings.get_default().set_property("gtk-theme-name", "Adwaita")
         Gtk.Settings.get_default().set_property("gtk-icon-theme-name", "Adwaita")
 

@@ -228,8 +228,8 @@ class Server:
             engine.WARP_ERROR.unlink(missing_ok=True)
         elif cmd == "debug" and elevated:
             r = e.router
-            return json.dumps({"moved": r.moved if r else 0, "error": r.error if r else "",
-                               "flows": len(r.flows) if r else 0})
+            return json.dumps({"moved": r.moved if r else 0, "relayed": r.relayed if r else 0,
+                               "error": r.error if r else ""})
         else:
             raise engine.Failure(f"Unknown command {cmd}")
         return ""
