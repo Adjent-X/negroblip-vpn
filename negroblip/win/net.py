@@ -367,8 +367,11 @@ def set_dns(a, servers):
     for fam, version in (("ipv4", 4), ("ipv6", 6)):
         mine = [s for s in servers if ipaddress.ip_address(s).version == version]
         idx = a["index"] if version == 4 else a["index6"]
-        netsh("interface", fam, "set", "dnsservers", f"name={idx}", "source=static",
-              f"address={mine[0] if mine else 'none'}", "register=none", "validate=no")
+        result = netsh("interface", fam, "set", "dnsservers", f"name={idx}", "source=static",
+                       f"address={mine[0] if mine else 'none'}", "register=none", "validate=no")
+        if result.returncode and mine:
+            netsh("interface", fam, "set", "dnsservers", f"name={idx}", "source=static", f"address={mine[0]}",
+                  "validate=no")
         for n, s in enumerate(mine[1:], 2):
             netsh("interface", fam, "add", "dnsservers", f"name={idx}", f"address={s}", f"index={n}", "validate=no")
     flush_dns()

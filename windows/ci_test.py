@@ -80,7 +80,15 @@ def wireguard():
     base = warp.generate()
     profile = store.PROFILES / "ci-warp.conf"
     profile.write_text(base.replace("Table = off\n", "DNS = 1.1.1.1\n"), encoding="utf-8")
-    backend.connect(str(profile), True, "", "", True, "abcdef123456", True)
+    for attempt in range(3):
+        try:
+            backend.connect(str(profile), True, "", "", True, "abcdef123456", True)
+            break
+        except RuntimeError as exc:
+            if attempt == 2 or backend.read_status().get("reason") != "wg_handshake":
+                raise
+            print("retrying:", exc)
+            time.sleep(5)
     st = backend.read_status()
     print(json.dumps(st, indent=1))
     check("wg connected", st.get("state") == "connected")
@@ -92,6 +100,7 @@ def wireguard():
     check("wg default route", net.best_route("8.8.8.8")["luid"] == a["luid"])
     check("wg internet", network.tunnel_reaches_internet("ngate0") is True)
     check("dns", bool(socket.getaddrinfo("example.com", 443)))
+    check("wg dns", "1.1.1.1" in a["dns"], str(a["dns"]))
     ip = geo.public_ip("ngate0")
     check("public ip", bool(ip), ip)
     check("isolation", st.get("isolate") is True, str(st.get("subnets")))
@@ -136,9 +145,7 @@ def warp_test():
     # replaced by a distinct one for the relay test only if a second address works; otherwise
     # exercise the WARP lifecycle against a second WireGuard adapter.
     wgx = paths.wireguard_dir() / "wireguard.exe"
-    base = warp.generate()
-    profile = store.PROFILES / "ci-outer.conf"
-    profile.write_text(base.replace("Table = off\n", "DNS = 1.1.1.1\n"), encoding="utf-8")
+    profile = store.PROFILES / "ci-warp.conf"
     backend.connect(str(profile), False, "", "", True, "abcdef123459")
     cfg = warp.ensure_config(fresh=True)
     try:

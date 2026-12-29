@@ -535,9 +535,32 @@ class Engine:
                 self._promote(a, [ipaddress.ip_network("0.0.0.0/0")], gw)
                 if "ipv6" in redirect and gw6:
                     self._promote(a, [ipaddress.ip_network("::/0")], None, gw6)
-            self.dns = P.openvpn_dns(env)
+            self.dns = P.openvpn_dns(env) or self._openvpn_dns_fallback(config)
         net.set_metric(a, 1)
         self.apply_dns(a)
+
+    def _openvpn_dns_fallback(self, config):
+        options = list(P.openvpn_options(config))
+        logf = RUN / "openvpn.log"
+        text = logf.read_text(encoding="utf-8", errors="replace") if logf.exists() else ""
+        for match in re.finditer(r"PUSH_REPLY,([^']*)'", text):
+            for item in match.group(1).split(","):
+                parts = item.split()
+                if parts:
+                    options.append((parts[0], parts[1:]))
+        servers = []
+        for name, args in options:
+            candidates = []
+            if name == "dhcp-option" and len(args) >= 2 and args[0] in ("DNS", "DNS6"):
+                candidates = [args[1]]
+            elif name == "dns" and "address" in args:
+                candidates = args[args.index("address") + 1:]
+            for c in candidates:
+                try:
+                    servers.append(str(ipaddress.ip_address(c.strip("[]"))))
+                except ValueError:
+                    pass
+        return list(dict.fromkeys(servers))
 
     def apply_dns(self, a):
         families = P.iface_families(IFACE)
