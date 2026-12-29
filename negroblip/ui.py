@@ -10,9 +10,13 @@ from collections import deque
 from pathlib import Path
 
 import cairo
-import dbus
-import dbus.mainloop.glib
-import dbus.service
+WINDOWS = os.name == "nt"
+if WINDOWS:
+    from .win import desktop, dbus_stub as dbus
+else:
+    import dbus
+    import dbus.mainloop.glib
+    import dbus.service
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -25,6 +29,10 @@ from gi.repository import Gdk, GdkPixbuf, GLib, Gtk, Pango, PangoCairo
 from . import apps, backend, geo, messages, network, preflight, presence, splash, store, warp
 
 APP_DIR = Path(__file__).resolve().parent.parent
+if WINDOWS:
+    from .win import paths as _win_paths
+
+    APP_DIR = _win_paths.bundle_dir()
 ICON_DIR = APP_DIR / "data" / "icons"
 ICON = ICON_DIR / "negroblip-64.png"
 ICON_CONNECTED = ICON_DIR / "negroblip-live-64.png"
@@ -306,10 +314,21 @@ checkbutton.form-check check:checked { background-color: #e01e1e; }
 .editor-ok { color: #6ee08a; }
 .history-chips flowboxchild { padding: 0; background: none; }
 """
+if WINDOWS:
+    CSS = CSS.replace(b'"DejaVu Sans Mono"', b'Consolas')
 
 
 def apply_theme():
     Gtk.Settings.get_default().set_property("gtk-application-prefer-dark-theme", True)
+    if WINDOWS:
+        Gtk.Settings.get_default().set_property("gtk-theme-name", "Adwaita")
+        Gtk.Settings.get_default().set_property("gtk-icon-theme-name", "Adwaita")
+
+
+def _date(fmt, stamp):
+    if WINDOWS:
+        fmt = fmt.replace("%-d", "%#d").replace("%-I", "%#I")
+    return time.strftime(fmt, time.localtime(stamp))
 
 
 def set_autostart(enabled):
@@ -320,6 +339,9 @@ def set_autostart(enabled):
 
 
 def _set_autostart(enabled):
+    if WINDOWS:
+        desktop.set_autostart(enabled)
+        return
     AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
     old = Path.home() / ".config" / "autostart" / "umbren-vpn.desktop"
     if old.exists():
@@ -342,6 +364,8 @@ def _set_autostart(enabled):
 
 
 def ensure_live_dock_entry():
+    if WINDOWS:
+        return
     launcher = Path.home() / ".local/bin/negroblip"
     if not launcher.exists():
         launcher = APP_DIR / "negroblip-launch"
@@ -400,7 +424,7 @@ class TrayMenu(dbus.service.Object):
     def _items(self):
         state = backend.read_status().get("state")
         connected = state in ("connected", "connecting", "blocked")
-        warp_on = Path("/sys/class/net/nwarp0").exists()
+        warp_on = backend.iface_exists("nwarp0")
         offline = getattr(self.app, "_net_state", "online") != "online" and not connected
         busy = getattr(self.app, "_warp_busy", False)
         warp_label = "starting" if busy else ("on" if warp_on else "off")
@@ -995,7 +1019,7 @@ class NegroblipApp:
                 except Exception as exc:
                     error = str(exc) or "WARP routing failed."
                     store.log_event(f"WARP routing failed: {error}")
-                    if Path("/sys/class/net/nwarp0").exists():
+                    if backend.iface_exists("nwarp0"):
                         try:
                             backend.warp_down()
                         except Exception:
@@ -1013,7 +1037,7 @@ class NegroblipApp:
         if error and self._warp_wanted():
             self._warp_failed(error, messages.WARP_FAILED)
         elif not error:
-            self._warp_seen = Path("/sys/class/net/nwarp0").exists()
+            self._warp_seen = backend.iface_exists("nwarp0")
             if self._warp_seen:
                 self._warp_failures = 0
             elif self._warp_wanted():
@@ -1040,7 +1064,7 @@ class NegroblipApp:
             self.warp_badge.hide()
             self._set_server_ip_hidden(False)
             return
-        up = Path("/sys/class/net/nwarp0").exists()
+        up = backend.iface_exists("nwarp0")
         wanted = bool(self.settings.get("warp_routing", True))
         if wanted and not self._warp_busy and not self.busy:
             if self._warp_seen and not up:
@@ -1075,7 +1099,7 @@ class NegroblipApp:
         self._warp_error = ""
         self._warp_seen = False
         self._warp_failures = 0
-        if not Path("/sys/class/net/nwarp0").exists():
+        if not backend.iface_exists("nwarp0"):
             return
 
         def work():
@@ -1093,7 +1117,7 @@ class NegroblipApp:
     def toggle_warp(self):
         if backend.read_status().get("state") != "connected":
             return
-        enabled = not (Path("/sys/class/net/nwarp0").exists() or self._warp_busy)
+        enabled = not (backend.iface_exists("nwarp0") or self._warp_busy)
         self.settings["warp_routing"] = enabled
         store.save_settings(self.settings)
         self._warp_failures = 0
@@ -1107,6 +1131,8 @@ class NegroblipApp:
             return
         self._quitting = True
         self.window.hide()
+        if WINDOWS and getattr(self, "sni", None) is not None:
+            self.sni.remove()
         if getattr(self, "_attempt_active", False) and getattr(self, "_attempt_id", ""):
             self._cancel_event.set()
             try:
@@ -1228,7 +1254,7 @@ class NegroblipApp:
             )
             box.pack_start(auto_btn, False, False, 0)
         if picks:
-            note = Gtk.Label(label="System-wide changes ask for your system password. MTU changes are saved to your configs.", xalign=0)
+            note = Gtk.Label(label=("System-wide changes ask for administrator approval." if WINDOWS else "System-wide changes ask for your system password.") + " MTU changes are saved to your configs.", xalign=0)
             note.set_line_wrap(True)
             note.set_max_width_chars(56)
             note.get_style_context().add_class("muted")
@@ -1670,6 +1696,16 @@ class NegroblipApp:
     def _start_tray(self):
         self.tray_ok = False
         self.sni = None
+        if WINDOWS:
+            try:
+                self.tray_menu = TrayMenu(None, self)
+                actions = {1: self.show_window, 2: self.toggle_connection, 3: self.toggle_warp, 5: self.quit}
+                self.sni = desktop.Tray(self, ICON, self.tray_menu._items, actions,
+                                        lambda fn: GLib.idle_add(lambda: (fn(), False)[1]))
+                self.tray_ok = True
+            except Exception as exc:
+                store.log_event(f"tray unavailable: {exc}")
+            return
         try:
             dbus.mainloop.glib.DBusGMainLoop(set_as_default=True)
             self.bus = dbus.SessionBus()
@@ -1737,7 +1773,7 @@ class NegroblipApp:
         if not stamp:
             self.last_connected_label.set_text("Last connected: never")
             return
-        when = time.strftime("%b %-d, %Y, %-I:%M %p", time.localtime(int(stamp)))
+        when = _date("%b %-d, %Y, %-I:%M %p", int(stamp))
         self.last_connected_label.set_text(f"Last connected: {when}")
 
     def _location_path(self):
@@ -2022,7 +2058,7 @@ class NegroblipApp:
         public.set_selectable(True)
         public.set_can_focus(False)
         top.pack_start(public, True, True, 0)
-        first = time.strftime("%b %-d, %-I:%M %p", time.localtime(record.get("first", 0)))
+        first = _date("%b %-d, %-I:%M %p", record.get("first", 0))
         span = max(0, record.get("last", 0) - record.get("first", 0))
         when = Gtk.Label(label=first if span < 60 else f"{first} · {self._format_duration(span)}", xalign=1)
         when.get_style_context().add_class("stat-key")
@@ -2952,7 +2988,7 @@ class NegroblipApp:
         status = backend.read_status()
         self._status = status
         state = status.get("state", "disconnected")
-        if (state == "connected" and status.get("iface") and not Path("/sys/class/net", status["iface"]).exists()
+        if (state == "connected" and status.get("iface") and not backend.iface_exists(status["iface"])
                 and time.time() - (status.get("updated") or time.time()) > 30):
             self._missing = getattr(self, "_missing", 0) + 1
             if self._missing == 8 and not self.busy and backend.has_access():
@@ -3057,7 +3093,7 @@ class NegroblipApp:
         location = geo.location_text(info) if info else ""
         kind = {"wireguard": "WireGuard", "openvpn": "OpenVPN"}.get(status.get("kind") or "", "")
         activity = presence.build(state, server, "" if location == "--" else location, kind,
-                                  status.get("connected_at") or 0, Path("/sys/class/net/nwarp0").exists() and not self._warp_busy,
+                                  status.get("connected_at") or 0, backend.iface_exists("nwarp0") and not self._warp_busy,
                                   self._net_state != "online")
         rpc.update(activity, self.settings.get("discord_app_id", ""))
 
@@ -3383,7 +3419,7 @@ class NegroblipApp:
         # General
         general = add_page("general", "General", "preferences-system-symbolic", "Startup, notifications, and Discord.")
         group = self._form_group(general, "Behavior")
-        start = self._form_switch(group, "Start with desktop", self.settings.get("launch_at_startup"),
+        start = self._form_switch(group, "Start with Windows" if WINDOWS else "Start with desktop", self.settings.get("launch_at_startup"),
                                   "Launch NegroBlip when you log in.")
         notes = self._form_switch(group, "Desktop notifications", self.settings.get("notifications"),
                                   "Show a notification when the connection changes.")
@@ -3402,8 +3438,9 @@ class NegroblipApp:
         system = add_page("system", "System", "computer-symbolic", "Permissions and system health.")
         group = self._form_group(system, "Permissions")
         had_access = backend.has_access()
-        access = self._form_switch(group, "Password-free connections", had_access,
-                                   "Manage VPN connections without asking for your password.")
+        access = self._form_switch(group, "Approval-free connections" if WINDOWS else "Password-free connections", had_access,
+                                   "Manage VPN connections without asking for administrator approval." if WINDOWS
+                                   else "Manage VPN connections without asking for your password.")
         group = self._form_group(system, "Health")
         check_btn = Gtk.Button(label="Run check")
         check_btn.get_style_context().add_class("side-btn")
@@ -3536,6 +3573,13 @@ class NegroblipApp:
     def _toast(self, body):
         if not self.settings.get("notifications", True):
             return
+        if WINDOWS:
+            try:
+                if self.sni is not None:
+                    self.sni.notify(body)
+            except Exception:
+                pass
+            return
         try:
             import subprocess
             subprocess.Popen(
@@ -3595,6 +3639,8 @@ class NegroblipApp:
 
 def _single_instance(background):
     """Return a held lock, or signal the running client and return None."""
+    if WINDOWS:
+        return desktop.single_instance(background)
     import fcntl
     lock_path = store.CONFIG / "app.lock"
     handle = open(lock_path, "a+")
@@ -3635,7 +3681,14 @@ def main():
     sys.excepthook = hook
     threading.excepthook = lambda args: store.log_event(f"background error: {args.exc_type.__name__}: {args.exc_value}")
     app = NegroblipApp(background=background)
-    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (app.quit(), False)[1])
-    GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (app.show_window(), True)[1])
+    if WINDOWS:
+        lock.listen(lambda: GLib.idle_add(lambda: (app.show_window(), False)[1]))
+        if "--selftest" in sys.argv:
+            from .win import selftest
+
+            selftest.run(app)
+    else:
+        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, sig, lambda: (app.quit(), False)[1])
+        GLib.unix_signal_add(GLib.PRIORITY_DEFAULT, signal.SIGUSR1, lambda: (app.show_window(), True)[1])
     Gtk.main()

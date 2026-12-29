@@ -75,6 +75,20 @@ def is_public(address):
         return False
 
 
+def _route_get(address):
+    if os.name == "nt":
+        from .win import net
+
+        route = net.best_route(address)
+        if not route:
+            return []
+        for adapter in net.adapters():
+            if adapter["luid"] == route["luid"]:
+                return ["dev", adapter["name"], "src", route["source"]]
+        return []
+    return subprocess.run(["ip", "-o", "route", "get", address], capture_output=True, text=True, timeout=2).stdout.split()
+
+
 def _tunnel_route(host, iface):
     """Return (remote, source) when traffic to host leaves through iface."""
     try:
@@ -84,7 +98,7 @@ def _tunnel_route(host, iface):
         pass
     try:
         address = socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)[0][4][0]
-        out = subprocess.run(["ip", "-o", "route", "get", address], capture_output=True, text=True, timeout=2).stdout.split()
+        out = _route_get(address)
         if out[out.index("dev") + 1] != iface:
             return None
         return address, out[out.index("src") + 1]
@@ -109,7 +123,7 @@ def _dns_public_ip(iface):
     """Ask OpenDNS for our public address over port 53, which WARP port routing leaves alone."""
     server = "208.67.222.222"
     try:
-        out = subprocess.run(["ip", "-o", "route", "get", server], capture_output=True, text=True, timeout=2).stdout.split()
+        out = _route_get(server)
         if out[out.index("dev") + 1] != iface:
             return ""
         source = out[out.index("src") + 1]
@@ -133,7 +147,9 @@ def _dns_public_ip(iface):
 
 
 def public_ip(iface):
-    if Path("/sys/class/net/nwarp0").exists():
+    from . import backend
+
+    if backend.iface_exists("nwarp0"):
         return _dns_public_ip(iface)
     for host, path in (("api.ipify.org", "/"), ("ifconfig.me", "/ip")):
         route = _tunnel_route(host, iface)

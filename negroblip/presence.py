@@ -19,6 +19,11 @@ ICONS = {"connected": "1f512", "connecting": "23f3", "blocked": "1f6e1", "offlin
 
 
 def sockets():
+    if os.name == "nt":
+        from .win.pipe import discord_pipes
+
+        yield from discord_pipes()
+        return
     runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
     folders = [runtime, runtime / "app" / "com.discordapp.Discord", runtime / "app" / "dev.vencord.Vesktop",
                runtime / "snap.discord", Path("/tmp")]
@@ -130,7 +135,12 @@ class Presence:
     def _connect(self, app_id):
         error = "Discord is not running"
         for path in sockets():
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            if os.name == "nt":
+                from .win.pipe import PipeSocket
+
+                sock = PipeSocket()
+            else:
+                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
             sock.settimeout(8)
             try:
                 sock.connect(str(path))

@@ -5,3 +5,6 @@ __pycache__/
 auth.txt
 settings.json
 dist/
+build/
+windows/deps/
+windows/out/

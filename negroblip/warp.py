@@ -1,6 +1,7 @@
 """Cloudflare WARP WireGuard config generation, following lanrat/wireguard-warp-generator."""
 
 import json
+import os
 import re
 import subprocess
 import time
@@ -16,6 +17,16 @@ PORTS = "80, 443, 19302, 8080, 8443, 3478-3480"
 
 
 def _wg(*args, data=None):
+    if os.name == "nt":
+        from .win import net, paths
+
+        exe = paths.wireguard_dir() / "wg.exe"
+        if not exe.is_file():
+            raise RuntimeError("WARP needs wireguard-tools.")
+        result = net.run([exe, *args], timeout=10, input=data)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr.strip() or "wg failed")
+        return result.stdout.strip()
     try:
         result = subprocess.run(["wg", *args], input=data, capture_output=True, text=True, timeout=10)
     except FileNotFoundError:

@@ -92,3 +92,7 @@ def list_apps():
             })
     apps.sort(key=lambda item: item["name"].lower())
     return apps
+
+
+if os.name == "nt":
+    from .win.apps import list_apps  # noqa: E402,F811

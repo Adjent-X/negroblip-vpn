@@ -123,3 +123,9 @@ def failure_text(reason, value="", fallback=""):
     if not template:
         return fallback
     return template.replace("{value}", value or "")
+
+
+if __import__("os").name == "nt":
+    ACCESS_BODY = ACCESS_BODY.replace("You'll enter your system password once", "You'll approve administrator access once")
+    ACCESS_PARTIAL = ACCESS_PARTIAL.replace("a password", "administrator approval")
+    UPDATE_BODY = UPDATE_BODY.replace("your system password", "administrator approval")

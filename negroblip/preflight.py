@@ -452,3 +452,22 @@ def apply_fixes(actions):
     actions = [a for a in actions if a and a != "helper" and not a.startswith("mtu:")]
     if actions:
         backend._run_privileged(["pkexec", str(FIXER), *actions], 600)
+
+
+if os.name == "nt":
+    from .win import preflight as _win
+
+    for _name in ("check_packages", "check_kernel", "check_helper", "check_ipv6", "check_conflicts", "check_system",
+                  "check_tuning", "probe_mtu", "apply_fixes"):
+        globals()[_name] = getattr(_win, _name)
+    CHECKS = (
+        ("Checking dependencies", check_packages),
+        ("Checking Windows services", check_kernel),
+        ("Checking VPN service", check_helper),
+        ("Checking IPv6 support", check_ipv6),
+        ("Checking network and DNS", check_network),
+        ("Looking for conflicting tunnels", check_conflicts),
+        ("Checking system and configs", check_system),
+        ("Looking for network optimizations", check_tuning),
+        ("Testing WAN MTU", check_mtu),
+    )

@@ -1,5 +1,6 @@
 """Detect whether the computer's own internet connection is usable."""
 
+import os
 import socket
 import subprocess
 import threading
@@ -143,13 +144,21 @@ def _tunnel_icmp(iface, address, hit):
         pass
 
 
+def _warp_up():
+    if os.name == "nt":
+        from .win import net
+
+        return net.exists("nwarp0")
+    return Path("/sys/class/net/nwarp0").exists()
+
+
 def tunnel_reaches_internet(iface):
     """Return whether the internet answers through iface, or None if it can't be tested."""
     families = _families(iface)
     if not families:
         return None
     # Port 443 is rerouted through WARP when that is on, so test the base tunnel on other ports.
-    ports = (53, 853) if Path("/sys/class/net/nwarp0").exists() else (443, 53)
+    ports = (53, 853) if _warp_up() else (443, 53)
     hosts = []
     if 4 in families:
         hosts += [address for address, _ in TARGETS4]
@@ -196,3 +205,11 @@ def check(vpn_active=False, server=""):
     if reachable(family, extra):
         return "online", "", ""
     return "offline", "Your internet isn't working", "You're on a network, but your ISP isn't reaching the internet."
+
+
+if os.name == "nt":
+    from .win import network as _win
+
+    for _name in ("uplink", "link_signature", "_wireless_present", "_radio_off", "_icmp", "_families",
+                  "_tunnel_tcp", "_tunnel_icmp", "_portal"):
+        globals()[_name] = getattr(_win, _name)

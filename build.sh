@@ -23,7 +23,7 @@ bash "$WORK/install.sh" "$@"
 exit $?
 __NEGROBLIP_PAYLOAD__
 EOF
-  tar -C "$ROOT" --exclude=__pycache__ --owner=0 --group=0 --numeric-owner -czf - \
+  tar -C "$ROOT" --exclude=__pycache__ --exclude=negroblip/win --owner=0 --group=0 --numeric-owner -czf - \
     install.sh negroblip-launch negroblip helper data README.md
 } > "$OUT"
 chmod 755 "$OUT"

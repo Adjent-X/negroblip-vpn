@@ -197,3 +197,17 @@ def iface_addresses(iface):
     elif text:
         pass
     return found
+
+
+def iface_exists(iface):
+    return bool(iface) and Path("/sys/class/net", iface).exists()
+
+
+if os.name == "nt":
+    from .win import backend as _win
+
+    for _name in ("has_access", "grant_access", "revoke_access", "helper_path", "read_status", "run_helper",
+                  "helper_outdated", "connect", "warp_up", "warp_problem", "warp_down", "set_isolation", "cancel",
+                  "disconnect", "set_kill_switch", "refresh_split", "iface_bytes", "iface_addresses",
+                  "iface_exists"):
+        globals()[_name] = getattr(_win, _name)

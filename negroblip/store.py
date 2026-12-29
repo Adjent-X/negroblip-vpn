@@ -13,6 +13,11 @@ OLD_CONFIGS = (
     Path.home() / ".config" / "umbren-vpn",
 )
 CONFIG = Path.home() / ".config" / "negroblip"
+if os.name == "nt":
+    from .win import paths as _win_paths
+
+    CONFIG = _win_paths.user_dir()
+    OLD_CONFIGS = ()
 PROFILES = CONFIG / "profiles"
 SETTINGS = CONFIG / "settings.json"
 SPLIT = CONFIG / "split.json"
@@ -64,6 +69,18 @@ def _write(path, text):
     path = Path(path)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
+        if os.name == "nt":
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+            for attempt in range(10):
+                try:
+                    os.replace(tmp, path)
+                    break
+                except PermissionError:
+                    if attempt == 9:
+                        raise
+                    time.sleep(0.05)
+            return
         with os.fdopen(fd, "w") as handle:
             handle.write(text)
         os.chmod(tmp, 0o600)
@@ -377,7 +394,7 @@ def _bundle_sidecars(src, text, stem):
                 target = folder / f"{name}-{len(out)}{source.suffix}"
                 shutil.copyfile(source, target)
                 os.chmod(target, 0o600)
-                line = " ".join([name, shlex.quote(str(target.relative_to(PROFILES))), *map(shlex.quote, tokens[2:])])
+                line = " ".join([name, shlex.quote(target.relative_to(PROFILES).as_posix()), *map(shlex.quote, tokens[2:])])
         out.append(line)
     return "\n".join(out) + "\n"
 
