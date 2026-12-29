@@ -23,6 +23,8 @@ PrivilegesRequired=admin
 MinVersion=10.0.17763
 WizardStyle=modern
 CloseApplications=force
+SetupLogging=yes
+ExtraDiskSpaceRequired=104857600
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
@@ -42,7 +44,7 @@ Name: "{autoprograms}\NegroBlip VPN"; Filename: "{app}\NegroBlipVPN.exe"
 Name: "{autodesktop}\NegroBlip VPN"; Filename: "{app}\NegroBlipVPN.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\NegroBlipVPN.exe"; Description: "Launch NegroBlip VPN"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\NegroBlipVPN.exe"; Description: "Launch NegroBlip VPN"; Flags: nowait postinstall skipifsilent runasoriginaluser; Check: SetupSucceeded
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM NegroBlipVPN.exe"; Flags: runhidden; RunOnceId: "KillApp"
@@ -53,16 +55,26 @@ Filename: "{sys}\sc.exe"; Parameters: "stop WinDivert"; Flags: runhidden; RunOnc
 Filename: "{sys}\sc.exe"; Parameters: "delete WinDivert"; Flags: runhidden; RunOnceId: "DelWD"
 
 [UninstallDelete]
+Type: files; Name: "{app}\setup-result.txt"
 Type: filesandordirs; Name: "{commonappdata}\NegroBlip"
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "NegroBlipVPN"; ValueType: none; Flags: uninsdeletevalue dontcreatekey
 
 [Code]
+var
+  SetupFailed: Boolean;
+
+function SetupSucceeded: Boolean;
+begin
+  Result := not SetupFailed;
+end;
+
 function Run(const FileName, Params: String): Integer;
 begin
   if not Exec(FileName, Params, '', SW_HIDE, ewWaitUntilTerminated, Result) then
     Result := -1;
+  Log(FileName + ' ' + Params + ' -> ' + IntToStr(Result));
 end;
 
 function Sys(const Name: String): String;
@@ -70,42 +82,70 @@ begin
   Result := ExpandConstant('{sys}\') + Name;
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function InitializeSetup: Boolean;
 begin
+  Result := True;
+  if not IsAdminInstallMode then
+  begin
+    SuppressibleMsgBox('NegroBlip VPN needs administrator rights to install.', mbCriticalError, MB_OK, IDOK);
+    Result := False;
+    exit;
+  end;
+  if not FileExists(Sys('msiexec.exe')) or not FileExists(Sys('sc.exe')) then
+  begin
+    SuppressibleMsgBox('Required Windows components (Windows Installer or the Service Control Manager) are missing.', mbCriticalError, MB_OK, IDOK);
+    Result := False;
+  end;
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  I: Integer;
+begin
+  Result := '';
   Run(Sys('taskkill.exe'), '/F /IM NegroBlipVPN.exe');
   Run(Sys('net.exe'), 'stop NegroBlipVPN');
   Run(Sys('sc.exe'), 'stop WinDivert');
   Run(Sys('sc.exe'), 'delete WinDivert');
-  Result := '';
-end;
-
-procedure InstallMsi(const Name, Check: String);
-var
-  Code: Integer;
-begin
-  if FileExists(Check) then
-    exit;
-  WizardForm.StatusLabel.Caption := 'Installing ' + Name + '...';
-  Code := Run(Sys('msiexec.exe'), '/i "' + ExpandConstant('{app}\deps\') + Name + '.msi" /qn /norestart DO_NOT_LAUNCH=1');
-  if (Code <> 0) and (Code <> 3010) and (Code <> 1638) then
-    SuppressibleMsgBox(Name + ' could not be installed (code ' + IntToStr(Code) + ').', mbError, MB_OK, IDOK);
+  for I := 1 to 10 do
+  begin
+    if not FileExists(ExpandConstant('{app}\service\negroblip-service.exe')) then
+      break;
+    if DeleteFile(ExpandConstant('{app}\service\negroblip-service.exe')) then
+      break;
+    Sleep(1000);
+    if I = 10 then
+      Result := 'The previous NegroBlip VPN service is still running. Restart Windows and run this installer again.';
+  end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Bin: String;
+  Code: Integer;
+  Message: AnsiString;
+  Detail: String;
 begin
   if CurStep <> ssPostInstall then
     exit;
-  InstallMsi('wireguard', ExpandConstant('{commonpf64}\WireGuard\wireguard.exe'));
-  InstallMsi('openvpn', ExpandConstant('{commonpf64}\OpenVPN\bin\openvpn.exe'));
-  WizardForm.StatusLabel.Caption := 'Starting the NegroBlip VPN service...';
-  Bin := '"\"' + ExpandConstant('{app}\service\negroblip-service.exe') + '\""';
-  Run(Sys('sc.exe'), 'delete NegroBlipVPN');
-  Sleep(500);
-  if Run(Sys('sc.exe'), 'create NegroBlipVPN binPath= ' + Bin + ' start= auto DisplayName= "NegroBlip VPN"') <> 0 then
-    SuppressibleMsgBox('The NegroBlip VPN service could not be installed.', mbError, MB_OK, IDOK);
-  Run(Sys('sc.exe'), 'description NegroBlipVPN "Manages VPN connections for NegroBlip VPN."');
-  Run(Sys('sc.exe'), 'failure NegroBlipVPN reset= 86400 actions= restart/5000/restart/10000/restart/30000');
-  Run(Sys('net.exe'), 'start NegroBlipVPN');
+  WizardForm.StatusLabel.Caption := 'Setting up VPN drivers and services. This can take a minute...';
+  Code := Run(ExpandConstant('{app}\service\negroblip-service.exe'), '--setup');
+  if Code <> 0 then
+  begin
+    SetupFailed := True;
+    Detail := 'Setup could not finish (code ' + IntToStr(Code) + ').';
+    if LoadStringFromFile(ExpandConstant('{app}\setup-result.txt'), Message) then
+      Detail := Utf8Decode(Message);
+    DeleteFile(ExpandConstant('{app}\setup-result.txt'));
+    Log('Setup failed: ' + Detail);
+    SuppressibleMsgBox(Detail + #13#10#13#10 + 'Details are in ' + ExpandConstant('{commonappdata}\NegroBlip\install.log'),
+      mbCriticalError, MB_OK, IDOK);
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if SetupFailed then
+    Result := 100
+  else
+    Result := 0;
 end;

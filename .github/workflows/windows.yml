@@ -57,12 +57,21 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVersion=$v" windows/installer.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Get-ChildItem dist/*.exe | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Encoding ascii dist/SHA256SUMS-windows
+          $name = "NegroBlip-VPN-$v-windows-portable"
+          $dir = "build/portable/$name"
+          New-Item -ItemType Directory -Force "$dir/deps" | Out-Null
+          Copy-Item -Recurse windows/out/app/* $dir
+          Copy-Item -Recurse windows/out/service "$dir/service"
+          Copy-Item windows/deps/wireguard.msi, windows/deps/openvpn.msi "$dir/deps/"
+          Set-Content "$dir/portable" $v
+          Compress-Archive -Path $dir -DestinationPath "dist/$name.zip" -Force
+          Get-ChildItem dist/*.exe, dist/*.zip | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" } | Set-Content -Encoding ascii dist/SHA256SUMS-windows
 
       - name: Install
         run: |
           $setup = (Get-ChildItem dist/*-windows-setup.exe).FullName
           $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          if (Test-Path "$env:ProgramData\NegroBlip\install.log") { Get-Content "$env:ProgramData\NegroBlip\install.log" }
           if ($p.ExitCode) { exit $p.ExitCode }
 
       - name: Test
@@ -70,12 +79,25 @@ jobs:
           PYTHONUTF8: "1"
         run: python windows/ci_test.py
 
+      - name: Uninstall and test portable
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          $p = Start-Process "$env:ProgramFiles\NegroBlip VPN\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Start-Sleep 5
+          if (Get-Service NegroBlipVPN -ErrorAction SilentlyContinue) { throw "service was not removed" }
+          $zip = (Get-ChildItem dist/*-portable.zip).FullName
+          Expand-Archive $zip "$env:RUNNER_TEMP\portable"
+          $dir = (Get-ChildItem "$env:RUNNER_TEMP\portable").FullName
+          python windows/ci_portable.py $dir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
       - name: Upload test output
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-test
-          path: windows/out/test
+          path: windows/out/test/ui
           if-no-files-found: ignore
 
       - name: Upload installer

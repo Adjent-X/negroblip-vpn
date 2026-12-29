@@ -34,6 +34,8 @@ def _service_running(name):
 
 def check_packages(ctx):
     found = []
+    if paths.portable() and not wbackend._service_up():
+        return found
     kinds = {item["kind"] for item, _ in ctx["profiles"]}
     if not (paths.wireguard_dir() / "wireguard.exe").is_file():
         level = "warning" if kinds and "WireGuard" not in kinds else "error"
@@ -67,6 +69,8 @@ def check_helper(ctx):
     try:
         ipc.call({"cmd": "version"}, 5)
     except OSError:
+        if paths.portable():
+            return []
         return [_issue("service", "error", "VPN service is not running",
                        "Start the NegroBlip VPN service so NegroBlip can manage connections.", "svc:NegroBlipVPN")]
     if not backend.has_access():
@@ -198,4 +202,6 @@ def apply_fixes(actions):
     actions = [a for a in actions if a and a != "helper" and not a.startswith("mtu:")]
     if actions:
         store.ensure_dirs()
+        if paths.portable() and not wbackend._service_up():
+            wbackend.start_portable()
         wbackend.elevate({"cmd": "fix", "keys": actions}, 600)

@@ -15,6 +15,13 @@ def _msi(name):
         raise RuntimeError(f"Installing {name} failed (code {result.returncode}).")
 
 
+def ensure_drivers():
+    if not (paths.wireguard_dir() / "wireguard.exe").is_file():
+        _msi("wireguard.msi")
+    if not (paths.openvpn_dir() / "bin" / "openvpn.exe").is_file():
+        _msi("openvpn.msi")
+
+
 def _ipv6():
     key = r"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters"
     with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_ALL_ACCESS) as k:

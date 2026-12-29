@@ -150,6 +150,8 @@ def _result(reply):
 def _call(request, timeout=90):
     if not Path(helper_path()).is_file():
         raise FileNotFoundError("The VPN service is not installed. Reinstall NegroBlip VPN.")
+    if paths.portable() and not _service_up():
+        start_portable()
     try:
         reply = ipc.call(request, timeout)
     except TimeoutError:
@@ -170,10 +172,50 @@ def has_access():
         return False
 
 
+def _service_up():
+    try:
+        ipc.call({"cmd": "version"}, 3)
+        return True
+    except OSError:
+        return False
+
+
+def start_portable():
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    execute = sig(shell.ShellExecuteExW, w.BOOL, ctypes.POINTER(SHELLEXECUTEINFO))
+    code_of = sig(ipc.k32.GetExitCodeProcess, w.BOOL, w.HANDLE, ctypes.POINTER(w.DWORD))
+    info = SHELLEXECUTEINFO()
+    info.cbSize = ctypes.sizeof(info)
+    info.fMask = 0x40 | 0x100
+    info.lpVerb = "runas"
+    info.lpFile = helper_path()
+    info.lpParameters = f"--portable {os.getpid()} {user_sid()}"
+    info.lpDirectory = str(paths.service_dir())
+    if not execute(ctypes.byref(info)):
+        if ctypes.get_last_error() == 1223:
+            raise PermissionError("Authorization was cancelled.")
+        raise PermissionError("Authorization failed.")
+    try:
+        end = time.monotonic() + 300
+        while time.monotonic() < end:
+            if _service_up():
+                return True
+            code = w.DWORD()
+            if code_of(info.hProcess, ctypes.byref(code)) and code.value != 259:
+                raise RuntimeError("The portable VPN helper could not start.")
+            time.sleep(0.5)
+        raise TimeoutError("The portable VPN helper took too long to start.")
+    finally:
+        ipc.close(info.hProcess)
+
+
 def grant_access():
     paths.user_dir().mkdir(parents=True, exist_ok=True)
     if not Path(helper_path()).is_file():
         raise FileNotFoundError("The VPN service is not installed. Reinstall NegroBlip VPN.")
+    if paths.portable() and not _service_up():
+        start_portable()
+        return has_access()
     elevate({"cmd": "install-access", "sid": user_sid()})
     return has_access()
 

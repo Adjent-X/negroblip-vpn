@@ -56,7 +56,7 @@ class IF_ROW2(ctypes.Structure):
         ("Luid", ctypes.c_uint64), ("Index", w.ULONG), ("Guid", w.DWORD * 4),
         ("Alias", ctypes.c_wchar * 257), ("Description", ctypes.c_wchar * 257),
         ("PhysLen", w.ULONG), ("Phys", ctypes.c_ubyte * 32), ("Perm", ctypes.c_ubyte * 32),
-        ("Mtu", w.ULONG), ("Media", ctypes.c_int), ("PhysMedia", ctypes.c_int), ("Access", ctypes.c_int),
+        ("Mtu", w.ULONG), ("Type", w.ULONG), ("TunnelType", ctypes.c_int), ("Media", ctypes.c_int), ("PhysMedia", ctypes.c_int), ("Access", ctypes.c_int),
         ("Direction", ctypes.c_int), ("Flags", ctypes.c_ubyte), ("OperStatus", ctypes.c_int),
         ("AdminStatus", ctypes.c_int), ("MediaConnect", ctypes.c_int), ("NetGuid", w.DWORD * 4),
         ("ConnType", ctypes.c_int), ("TxSpeed", ctypes.c_uint64), ("RxSpeed", ctypes.c_uint64),

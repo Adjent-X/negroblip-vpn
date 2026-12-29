@@ -4,7 +4,7 @@ ROOT = Path(SPECPATH).parent
 a = Analysis(
     [str(ROOT / "windows" / "service" / "service.py")],
     pathex=[str(ROOT), str(ROOT / "windows" / "service")],
-    hiddenimports=["engine", "fixes", "divert", "wfp", "procs", "profiles"],
+    hiddenimports=["nbsetup", "engine", "fixes", "divert", "wfp", "procs", "profiles"],
     excludes=["tkinter", "unittest", "pydoc", "gi"],
 )
 pyz = PYZ(a.pure)

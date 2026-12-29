@@ -211,3 +211,70 @@ if os.name == "nt":
                   "disconnect", "set_kill_switch", "refresh_split", "iface_bytes", "iface_addresses",
                   "iface_exists"):
         globals()[_name] = getattr(_win, _name)
+
+
+if os.name != "nt" and (Path(__file__).resolve().parent.parent / "portable").is_file():
+    import socket as _socket
+
+    _PORTABLE_SOCK = Path(f"/run/negroblip/portable-{os.getuid()}.sock")
+    _session = None
+
+    def has_access():
+        return _session is not None and _session.poll() is None and _PORTABLE_SOCK.exists()
+
+    def grant_access():
+        global _session
+        if has_access():
+            return True
+        config = Path(__file__).resolve().parent.parent / "userdata"
+        config.mkdir(mode=0o700, exist_ok=True)
+        try:
+            _session = subprocess.Popen(["pkexec", "/usr/bin/python3", str(BUNDLED_HELPER), "portable-session",
+                                         str(config), str(os.getpid())],
+                                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except OSError as exc:
+            raise RuntimeError(f"Could not start pkexec: {exc.strerror or exc}") from None
+        line = _session.stdout.readline()
+        if line.strip() == b"ready":
+            return True
+        code = _session.wait()
+        err = _session.stderr.read().decode(errors="replace").strip()
+        _session = None
+        if code == 126:
+            raise PermissionError("Authorization was cancelled.")
+        raise RuntimeError(err or "Could not start the portable VPN helper.")
+
+    def revoke_access():
+        pass
+
+    def helper_path():
+        return str(BUNDLED_HELPER)
+
+    def helper_outdated():
+        return False
+
+    def run_helper(args, timeout=90):
+        if not has_access():
+            grant_access()
+        with _socket.socket(_socket.AF_UNIX, _socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            try:
+                sock.connect(str(_PORTABLE_SOCK))
+                sock.sendall(json.dumps([str(a) for a in args]).encode() + b"\n")
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = sock.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+            except _socket.timeout:
+                raise TimeoutError("The VPN helper took too long to respond.") from None
+            except OSError as exc:
+                raise RuntimeError(f"The portable VPN helper stopped responding: {exc}") from None
+        try:
+            reply = json.loads(data)
+        except ValueError:
+            raise RuntimeError("The portable VPN helper stopped responding.") from None
+        if reply.get("code"):
+            raise RuntimeError((reply.get("err") or reply.get("out") or "The VPN helper failed.").strip())
+        return reply.get("out", "")

@@ -281,7 +281,42 @@ def main():
     return 0
 
 
+def portable(owner, sid):
+    """Run the helper for one portable client session."""
+    import fixes
+    started = procs.started(owner)
+    if not started or not re.fullmatch(r"S-1-[0-9-]+", sid):
+        return 1
+    prepare_state()
+    import engine
+    fixes.ensure_drivers()
+    e = engine.Engine()
+    previous = access_users()
+    save_access([*previous, sid])
+    srv = Server(e)
+    threading.Thread(target=srv.serve, daemon=True).start()
+    try:
+        while procs.started(owner) == started:
+            time.sleep(1)
+    finally:
+        with e.lock:
+            e.disconnect()
+        save_access(previous)
+        fixes.restore()
+    os._exit(0)
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 4 and sys.argv[1] == "--portable":
+        import time
+        try:
+            sys.exit(portable(int(sys.argv[2]), sys.argv[3]))
+        except Exception:
+            (paths.state_dir() / "service-crash.log").write_text(traceback.format_exc())
+            sys.exit(1)
+    if sys.argv[1:] == ["--setup"]:
+        import nbsetup
+        sys.exit(nbsetup.run())
     if sys.argv[1:] == ["--uninstall"]:
         import fixes
         fixes.restore()

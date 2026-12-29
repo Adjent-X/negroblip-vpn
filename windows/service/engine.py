@@ -182,7 +182,7 @@ def decode(value, limit=1_000_000):
 def probe_remote(host, port, proto):
     tcp = proto.startswith("tcp")
     try:
-        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP if tcp else socket.IPPROTO_UDP)
+        infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM if tcp else socket.SOCK_DGRAM)
     except (OSError, UnicodeError):
         return f"could not resolve {host}"
     error = f"no route to {host}"
@@ -938,7 +938,7 @@ class Engine:
         host, _, port = endpoints[0].rpartition(":")
         host = host.strip("[]")
         try:
-            infos = socket.getaddrinfo(host, int(port), proto=socket.IPPROTO_UDP)
+            infos = socket.getaddrinfo(host, int(port), type=socket.SOCK_DGRAM)
         except (OSError, ValueError, UnicodeError):
             self.warp_error(f"Could not resolve WARP server {host}.")
         base = net.adapter(IFACE)

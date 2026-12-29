@@ -17,7 +17,19 @@ def main():
     if sys.stderr is None:
         sys.stderr = open(os.devnull, "w")
     try:
-        from negroblip.win import desktop
+        from negroblip.win import desktop, paths
+
+        if paths.portable():
+            try:
+                paths.user_dir().mkdir(exist_ok=True)
+                probe = paths.user_dir() / ".write-test"
+                probe.write_text("ok")
+                probe.unlink()
+            except OSError:
+                ctypes.windll.user32.MessageBoxW(
+                    None, "This folder is not writable. Extract the portable NegroBlip VPN folder somewhere you can write to.",
+                    "NegroBlip VPN", 0x10)
+                os._exit(1)
 
         desktop.set_app_id()
         desktop.load_fonts()

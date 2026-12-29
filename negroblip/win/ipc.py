@@ -84,7 +84,7 @@ def open_pipe(name, timeout=3.0, access=CLIENT_ACCESS):
         if err == 231 and time.monotonic() < end:
             wait_pipe(name, 500)
             continue
-        if err == 2 and time.monotonic() < end:
+        if err == 2 and time.monotonic() < end - timeout + 0.3:
             time.sleep(0.1)
             continue
         raise ctypes.WinError(err)

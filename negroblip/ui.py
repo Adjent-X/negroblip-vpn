@@ -358,7 +358,9 @@ def _set_autostart(enabled):
             AUTOSTART.unlink()
         return
     launcher = Path.home() / ".local/bin/negroblip"
-    if not launcher.exists():
+    if store.PORTABLE:
+        launcher = APP_DIR / "NegroBlip-VPN"
+    elif not launcher.exists():
         launcher = Path(__file__).resolve().parent.parent / "negroblip-launch"
     AUTOSTART.write_text(
         "[Desktop Entry]\n"
@@ -371,7 +373,7 @@ def _set_autostart(enabled):
 
 
 def ensure_live_dock_entry():
-    if WINDOWS:
+    if WINDOWS or store.PORTABLE:
         return
     launcher = Path.home() / ".local/bin/negroblip"
     if not launcher.exists():

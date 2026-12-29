@@ -36,7 +36,13 @@ def state_dir():
     return Path(os.environ.get("ProgramData", r"C:\ProgramData")) / "NegroBlip"
 
 
+def portable():
+    return (install_dir() / "portable").is_file()
+
+
 def user_dir():
+    if portable():
+        return install_dir() / "userdata"
     base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return Path(base) / "NegroBlip"
 

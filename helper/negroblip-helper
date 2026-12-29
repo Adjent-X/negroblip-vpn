@@ -263,11 +263,29 @@ def read_user_file(path, limit=1_000_000):
     return b"".join(chunks)
 
 
+PORTABLE_HELPER = RUN / "portable-helper"
+
+
+def portable_root():
+    """Config folder of a running portable session for the calling user."""
+    if Path(__file__).resolve() != PORTABLE_HELPER:
+        return None
+    try:
+        data = json.loads((RUN / "portable.json").read_text())
+        if int(data["uid"]) == int(os.environ.get("PKEXEC_UID") or 0):
+            return Path(data["config"]).resolve()
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
 def config_roots(home):
-    return [
+    roots = [
         (home / ".config" / name).resolve()
         for name in ("negroblip", "negrogate", "umbren-vpn")
     ]
+    extra = portable_root()
+    return roots + [extra] if extra else roots
 
 
 def safe_config_file(path_text, label):
@@ -412,6 +430,9 @@ def safe_profile(path_text):
         (home / ".config" / "negrogate" / "profiles").resolve(),
         (home / ".config" / "umbren-vpn" / "profiles").resolve(),
     ]
+    extra = portable_root()
+    if extra:
+        roots.append(extra / "profiles")
     if not any(root == path or root in path.parents for root in roots):
         die("Profile path is outside the Negroblip profile folder.")
     if not path.is_file():
@@ -2134,6 +2155,92 @@ def revoke_access():
     save_access_users([name for name in access_users() if name != user])
 
 
+PORTABLE_COMMANDS = {"status", "disconnect", "connect", "isolate", "cancel", "killswitch", "refresh-split",
+                     "warp-up", "warp-down", "version"}
+
+
+def portable_session(config_text, owner_text):
+    """Run helper commands for one portable client until that client exits."""
+    import struct
+    import tempfile
+    import threading
+
+    _home, uid = caller_home()
+    config = Path(config_text).resolve()
+    if not owner_text.isdigit() or not config.is_dir() or config.stat().st_uid != uid:
+        print("Invalid portable session.", file=sys.stderr)
+        raise SystemExit(1)
+    owner = int(owner_text)
+    started = process_start(owner)
+    try:
+        if started is None or os.stat(f"/proc/{owner}").st_uid != uid:
+            raise OSError
+    except OSError:
+        print("Invalid portable owner.", file=sys.stderr)
+        raise SystemExit(1)
+    RUN.mkdir(mode=0o755, exist_ok=True)
+    write_system_file(PORTABLE_HELPER, Path(__file__).resolve().read_bytes(), 0o700)
+    write_private(RUN / "portable.json", json.dumps({"uid": uid, "config": str(config)}))
+    sock_path = RUN / f"portable-{uid}.sock"
+    sock_path.unlink(missing_ok=True)
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    old = os.umask(0o177)
+    server.bind(str(sock_path))
+    os.umask(old)
+    os.chown(sock_path, uid, -1)
+    server.listen(8)
+    server.settimeout(1)
+    env = {"PATH": SYSTEM_PATH, "PKEXEC_UID": str(uid), "LANG": "C.UTF-8"}
+
+    def serve(conn):
+        with conn:
+            creds = conn.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            _pid, peer, _gid = struct.unpack("3i", creds)
+            if peer != uid:
+                return
+            data = b""
+            while not data.endswith(b"\n") and len(data) < 65536:
+                chunk = conn.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+            try:
+                args = json.loads(data)
+                if not isinstance(args, list) or not args or args[0] not in PORTABLE_COMMANDS \
+                        or not all(isinstance(a, str) for a in args):
+                    raise ValueError
+            except ValueError:
+                conn.sendall(json.dumps({"code": 1, "err": "Invalid command."}).encode() + b"\n")
+                return
+            with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+                code = subprocess.run(["/usr/bin/python3", str(PORTABLE_HELPER), *args], stdin=subprocess.DEVNULL,
+                                      stdout=out, stderr=err, env=env, check=False).returncode
+                out.seek(0)
+                err.seek(0)
+                reply = {"code": code, "out": out.read().decode(errors="replace"),
+                         "err": err.read().decode(errors="replace")}
+            try:
+                conn.sendall(json.dumps(reply).encode() + b"\n")
+            except OSError:
+                pass
+
+    print("ready", flush=True)
+    try:
+        while process_start(owner) == started:
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            threading.Thread(target=serve, args=(conn,), daemon=True).start()
+    finally:
+        server.close()
+        sock_path.unlink(missing_ok=True)
+        subprocess.run(["/usr/bin/python3", str(PORTABLE_HELPER), "disconnect"], stdin=subprocess.DEVNULL,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, check=False)
+        (RUN / "portable.json").unlink(missing_ok=True)
+        PORTABLE_HELPER.unlink(missing_ok=True)
+
+
 def main():
     if os.geteuid() != 0:
         die("Helper needs root.")
@@ -2147,6 +2254,9 @@ def main():
         return
     if command == "version":
         print(HELPER_VERSION)
+        return
+    if command == "portable-session":
+        portable_session(args[0] if args else "", args[1] if len(args) > 1 else "")
         return
     if command == "install-access":
         install_access()

@@ -1,0 +1,53 @@
+name: Linux build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [windows-build]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: ./build.sh
+
+      - name: Install from scratch
+        run: |
+          sudo apt-get remove -y wireguard-tools openvpn >/dev/null 2>&1 || true
+          bash dist/NegroBlip-VPN-*-linux.run
+          bash dist/NegroBlip-VPN-*-linux.run --check
+          test -x "$HOME/.local/bin/negroblip"
+
+      - name: Portable session
+        run: |
+          tar -xzf dist/NegroBlip-VPN-*-linux-portable.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/NegroBlip-VPN-*-linux-portable
+          mkdir -p userdata
+          sudo env PKEXEC_UID="$(id -u)" /usr/bin/python3 helper/negroblip-helper portable-session "$PWD/userdata" $$ > "$RUNNER_TEMP/session" &
+          for i in $(seq 1 20); do [ -S "/run/negroblip/portable-$(id -u).sock" ] && break; sleep 0.5; done
+          python3 - <<'PY'
+          import json, os, socket
+          s = socket.socket(socket.AF_UNIX)
+          s.connect(f"/run/negroblip/portable-{os.getuid()}.sock")
+          s.sendall(json.dumps(["status"]).encode() + b"\n")
+          reply = json.loads(s.makefile().readline())
+          assert reply["code"] == 0, reply
+          print(reply["out"])
+          PY
+
+      - name: Uninstall
+        run: |
+          bash "$HOME/.local/share/negroblip/install.sh" --uninstall
+          test ! -e "$HOME/.local/share/negroblip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: dist/*

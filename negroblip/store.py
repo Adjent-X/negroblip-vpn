@@ -18,6 +18,13 @@ if os.name == "nt":
 
     CONFIG = _win_paths.user_dir()
     OLD_CONFIGS = ()
+    PORTABLE = _win_paths.portable()
+else:
+    _ROOT = Path(__file__).resolve().parent.parent
+    PORTABLE = (_ROOT / "portable").is_file()
+    if PORTABLE:
+        CONFIG = _ROOT / "userdata"
+        OLD_CONFIGS = ()
 PROFILES = CONFIG / "profiles"
 SETTINGS = CONFIG / "settings.json"
 SPLIT = CONFIG / "split.json"

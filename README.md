@@ -2,10 +2,10 @@
 
 # NegroBlip VPN
 
-A Linux desktop client for WireGuard and OpenVPN.
+A desktop client for WireGuard and OpenVPN on Linux and Windows.
 
 > [!WARNING]
-> **Stability warning:** NegroBlip VPN is an early release and may be unstable. It has only been tested on Debian 13 with XFCE, so other distributions and desktops may have bugs or installation problems. The app changes your network routes and firewall rules with root access. Use it at your own risk, and do not rely on it for security-critical work.
+> **Stability warning:** NegroBlip VPN is an early release and may be unstable. It has been tested on Debian 13 with XFCE and on Windows Server 2025, so other systems may have bugs or installation problems. The app changes your network routes and firewall rules with administrator access. Use it at your own risk, and do not rely on it for security-critical work.
 
 <p align="center"><img src="media/preview-v3.gif" alt="NegroBlip VPN connecting" width="360"></p>
 
@@ -42,11 +42,13 @@ A Linux desktop client for WireGuard and OpenVPN.
 
 ## Platforms
 
-NegroBlip VPN was built natively for the Linux desktop to make connecting to a VPN client a more familiar and fun experience. Linux is the only supported platform right now.
+NegroBlip VPN was built natively for the Linux desktop to make connecting to a VPN client a more familiar and fun experience. A Windows build with the same features is available as its own release.
 
-**Windows and macOS builds are under development and coming soon.**
+**A macOS build is under development and coming soon.**
 
 ## Install
+
+### Linux
 
 Download the latest installer from [Releases](https://github.com/Adjent-X/negroblip-vpn/releases/latest) and run:
 
@@ -66,11 +68,21 @@ The installer detects your package manager, installs the dependencies and adds N
 
 On first launch, allow VPN access once so the privileged helper can be installed.
 
+For a portable copy, extract `NegroBlip-VPN-*-linux-portable.tar.gz` and run `./NegroBlip-VPN`. Profiles and settings stay in the `userdata` folder next to it.
+
+### Windows
+
+Download `NegroBlip-VPN-*-windows-setup.exe` from the Windows release on [Releases](https://github.com/Adjent-X/negroblip-vpn/releases) and run it. Setup installs WireGuard for Windows, OpenVPN for Windows and the NegroBlip VPN service, and checks that each one works.
+
+For a portable copy, extract `NegroBlip-VPN-*-windows-portable.zip` and run `NegroBlipVPN.exe`. Profiles and settings stay in the `userdata` folder next to it.
+
 ## Uninstall
 
 ```bash
 ~/.local/share/negroblip/install.sh --uninstall
 ```
+
+On Windows, remove NegroBlip VPN from Settings > Apps.
 
 ## Build
 
@@ -78,13 +90,18 @@ On first launch, allow VPN access once so the privileged helper can be installed
 ./build.sh
 ```
 
-This writes a single-file installer and its checksum to `dist/`.
+This writes the Linux installer, the portable archive and their checksums to `dist/`. Windows packages are built by the `Windows build` GitHub Actions workflow.
 
 ## Requirements
 
 - Linux with Python 3.10 or newer
 - GTK 3, PyGObject, pycairo and dbus-python
 - `wireguard-tools`, `openvpn`, `nftables`, `iproute2`, `ping` and `polkit`
+
+Windows:
+
+- Windows 10 version 1809 or newer, or Windows 11, on x64
+- Administrator approval during setup. Everything else is included.
 
 ## Files
 
@@ -93,5 +110,8 @@ This writes a single-file installer and its checksum to `dist/`.
 | `negroblip/` | Desktop application |
 | `helper/` | Privileged helpers run through pkexec |
 | `data/` | Icons and desktop entry |
+| `linux/` | Linux dependency checks and portable launcher |
+| `windows/` | Windows service, installer and build files |
 | `media/` | Screenshots and preview |
-| `~/.config/negroblip/` | Your profiles, settings and history |
+| `~/.config/negroblip/` | Your profiles, settings and history on Linux |
+| `%APPDATA%\NegroBlip` | Your profiles, settings and history on Windows |
